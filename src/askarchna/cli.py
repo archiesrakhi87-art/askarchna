@@ -32,9 +32,10 @@ def main(argv: list[str] | None = None) -> None:
 
     settings = Settings()
     if args.cmd == "ingest":
-        from .ingest import build_index
+        from .ingest import ensure_index, split_documents, load_documents
 
-        n = build_index(settings)
+        ensure_index(settings, force=True)
+        n = len(split_documents(load_documents(settings.knowledge_dir), settings.chunk_size, settings.chunk_overlap))
         print(f"Indexed {n} chunks into {settings.vector_store}:{settings.collection} "
               f"(embeddings: {settings.embeddings})")
         return

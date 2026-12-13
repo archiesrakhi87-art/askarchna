@@ -1,2 +1,0 @@
-# For Streamlit Community Cloud: free stack (Gemini free tier, Chroma on disk)
--e .[gemini,groq,ui]

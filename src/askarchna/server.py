@@ -59,19 +59,26 @@ def _allow(client: str) -> bool:
 def _bot():
     from .assistant import AppAssistant
     from .config import Settings
-    from .ingest import build_index
-    from .vectorstore import get_vector_store
+    from .ingest import ensure_index
 
     settings = Settings()
-    # A fresh host has an empty disk: build the index before the assistant opens the collection.
-    if settings.vector_store == "chroma" and not get_vector_store(settings.collection, settings).get(limit=1)["ids"]:
-        build_index(settings)
+    # A fresh host, or a deploy that changed the knowledge pages: (re)build the index first.
+    ensure_index(settings)
     return AppAssistant(settings)
 
 
 @app.get("/health")
-def health() -> dict:
-    return {"ok": True, "apps": sorted(APPS)}
+def health(db: bool = False) -> dict:
+    """Liveness check. ``?db=1`` also touches the database, which the daily cron uses so a free
+    Supabase project counts as active and isn't paused."""
+    out = {"ok": True, "apps": sorted(APPS)}
+    if db:
+        from .config import Settings
+        from .db import ping
+
+        settings = Settings()
+        out["db"] = ping(settings.database_url) if settings.database_url else "not configured"
+    return out
 
 
 @app.post("/chat", response_model=ChatOut)

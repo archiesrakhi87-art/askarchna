@@ -22,7 +22,7 @@ _STOP = frozenset(
 
 
 class HashingEmbeddings(Embeddings):
-    def __init__(self, n_features: int = 2**14):
+    def __init__(self, n_features: int = 2**13):  # pgvector stores at most 16,000 dimensions
         from sklearn.feature_extraction.text import HashingVectorizer
 
         self._vec = HashingVectorizer(

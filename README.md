@@ -41,7 +41,7 @@ Prompt-injection hygiene: retrieved text and recalled memories are passed as dat
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[gemini,ui,api,dev]"
+pip install -e ".[local,ui,api,dev]"
 cp .env.example .env          # add a free GOOGLE_API_KEY from Google AI Studio
 askarchna ingest                 # build the vector index
 askarchna chat spendzen          # chat in the terminal
@@ -61,9 +61,16 @@ Retrieval with the offline hashing baseline (word matching only, no neural model
 | hashing (offline baseline) | 0.66 | 0.94 | 0.77 |
 | gemini-embedding-001 | not measured yet | | |
 
-## Deploy the API for free
+## Deploy the API for free (Vercel + Supabase)
 
-`render.yaml` describes one free Render web service. Create a Blueprint from this repo in Render and paste a Google AI Studio key when it asks for `GOOGLE_API_KEY`. The free service sleeps after 15 minutes without traffic and takes about a minute to wake, and its disk is temporary, so the index is rebuilt on start and chat memory resets on restart. Each visitor gets 20 questions per 10 minutes (`RATE_LIMIT_PER_10_MIN`).
+The API runs as one Python function on Vercel's free Hobby plan (`main.py` exposes the FastAPI app), so it answers in seconds instead of waking a sleeping server. Knowledge chunks, long-term memories (pgvector) and LangGraph chat checkpoints live in a free Supabase Postgres database, so nothing depends on local disk.
+
+1. Create a free Supabase project. In Connect, copy the **Session pooler** connection string.
+2. Import this repo in Vercel (framework preset: Other).
+3. Add environment variables in Vercel: `GOOGLE_API_KEY` (Google AI Studio), `DATABASE_URL` (the Supabase string) and `ALLOWED_ORIGINS` (the sites that embed the widget).
+4. Deploy. The first request builds the index into Postgres once (an advisory lock stops parallel builds); later requests reuse it until the knowledge files change.
+
+`vercel.json` runs a daily cron on `/health?db=1`, which touches the database so a quiet Supabase project isn't paused. Each visitor gets 20 questions per 10 minutes (`RATE_LIMIT_PER_10_MIN`). Hosted dependencies install to about 260 MB, under Vercel's 500 MB Python limit; Chroma, SQLite history and the offline embeddings are in the `local` extra.
 
 ## Chat widget for a website
 

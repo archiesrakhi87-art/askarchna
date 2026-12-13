@@ -63,3 +63,42 @@ def build_index(settings: Settings | None = None, apps: list[str] | None = None)
     ids = [c.metadata["chunk_id"] for c in chunks]
     store.add_documents(chunks, ids=ids)
     return len(chunks)
+
+
+def knowledge_fingerprint(settings: Settings) -> str:
+    """Changes whenever a knowledge page, the embedder or the chunking changes."""
+    h = hashlib.sha256(f"{settings.embeddings}|{settings.embedding_model}|{settings.chunk_size}|"
+                       f"{settings.chunk_overlap}".encode())
+    for path in sorted(settings.knowledge_dir.glob("*/*.md")):
+        h.update(str(path.relative_to(settings.knowledge_dir)).encode())
+        h.update(path.read_bytes())
+    return h.hexdigest()[:20]
+
+
+def ensure_index(settings: Settings | None = None, force: bool = False) -> bool:
+    """Build the index if it's missing or the knowledge changed since it was built. Returns True if built.
+
+    On a fresh host (or after a deploy that edits the knowledge pages) the first request does this once;
+    a Postgres advisory lock stops two cold starts from building at the same time.
+    """
+    settings = settings or Settings()
+    want = knowledge_fingerprint(settings)
+    key = f"index:{settings.collection}"
+    if settings.vector_store == "pgvector":
+        from .db import AdvisoryLock, get_meta, set_meta
+
+        if not force and get_meta(settings.database_url, key) == want:
+            return False
+        with AdvisoryLock(settings.database_url):
+            if not force and get_meta(settings.database_url, key) == want:  # another instance just built it
+                return False
+            build_index(settings)
+            set_meta(settings.database_url, key, want)
+            return True
+    marker = settings.chroma_dir / f".{settings.collection}.fingerprint"
+    if not force and marker.exists() and marker.read_text() == want:
+        return False
+    build_index(settings)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(want)
+    return True

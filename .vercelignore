@@ -1,0 +1,8 @@
+tests/
+eval/
+widget/
+.github/
+.streamlit/
+streamlit_app.py
+.data/
+.venv/

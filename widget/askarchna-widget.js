@@ -13,6 +13,8 @@
   var TITLE = (script && script.dataset.title) || "AskArchna";
   // With no data-api yet, the button still shows and explains that answers are coming soon.
   var OFFLINE = !API;
+  // Wake the server while the visitor reads the page, so the first question doesn't wait for a cold start.
+  if (!OFFLINE && window.fetch) { fetch(API + "/health").catch(function () {}); }
 
   var KEY = "askarchna-session-" + APP;
   var session = null;

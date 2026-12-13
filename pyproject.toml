@@ -6,29 +6,33 @@ build-backend = "setuptools.build_meta"
 name = "askarchna"
 version = "0.1.0"
 description = "AskArchna: LangChain + LangGraph RAG assistant for SpendZen, UrbanrisePro and Archna's portfolio: vector store, citations, conversation memory"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
+    # What the hosted API needs (Vercel installs only these): Postgres for vectors and memory, Gemini.
     "langchain-core>=1.0",
     "langchain-text-splitters>=1.0",
-    "langchain-chroma>=1.0",
     "langgraph>=1.0",
-    "langgraph-checkpoint-sqlite>=3.0",
-    "chromadb>=1.0",
-    "scikit-learn>=1.4",
+    "langgraph-checkpoint-postgres>=3.0",
+    "langchain-postgres>=0.0.15",
+    "psycopg[binary]>=3.2",
+    "psycopg-pool>=3.2",
+    "sqlalchemy>=2.0",
+    "langchain-google-genai>=4.0",
+    "fastapi>=0.110",
     "numpy>=1.26",
     "python-dotenv>=1.0",
 ]
 
 [project.optional-dependencies]
-gemini = ["langchain-google-genai>=4.0"]
+# Local runs without a database: Chroma on disk, SQLite chat history, offline hashing embeddings.
+local = ["langchain-chroma>=1.0", "chromadb>=1.0", "langgraph-checkpoint-sqlite>=3.0", "scikit-learn>=1.4"]
 groq = ["langchain-groq>=1.0"]
 openai = ["langchain-openai>=1.0"]
 anthropic = ["langchain-anthropic>=1.0"]
 huggingface = ["langchain-huggingface>=1.0", "sentence-transformers>=3.0"]
-pgvector = ["langchain-postgres>=0.0.15", "psycopg[binary]>=3.2"]
 ui = ["streamlit>=1.36"]
-api = ["fastapi>=0.110", "uvicorn>=0.29"]
-dev = ["pytest>=8.0"]
+api = ["uvicorn>=0.29"]
+dev = ["pytest>=8.0", "askarchna[local]"]
 
 [project.scripts]
 askarchna = "askarchna.cli:main"

@@ -6,7 +6,9 @@ Everything has a free default so the project runs without paid accounts:
   ``anthropic``, ``ollama`` (local) or ``fake`` (canned answers, for tests and demos without a key).
 * EMBEDDINGS: ``gemini`` (free tier), ``huggingface`` (local sentence-transformers, no key)
   or ``hashing`` (offline lexical baseline, no download; used by tests and CI).
-* VECTOR_STORE: ``chroma`` (local folder) or ``pgvector`` (Postgres, e.g. a free Supabase project).
+* DATABASE_URL: a Postgres address (e.g. a free Supabase project). When set, the knowledge base, the
+  long-term memory and the chat history all live in Postgres (pgvector), so the bot runs on a host with
+  no disk, such as Vercel. Without it, everything is kept in a local ``.data`` folder (Chroma + SQLite).
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+if not (ROOT / "knowledge").is_dir() and (Path.cwd() / "knowledge").is_dir():
+    ROOT = Path.cwd()  # installed as a package (e.g. on Vercel): the knowledge files sit in the working directory
 
 APPS = {
     "spendzen": {
@@ -60,9 +64,9 @@ class Settings:
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", ""))
     embeddings: str = field(default_factory=lambda: _env("EMBEDDINGS", "hashing"))
     embedding_model: str = field(default_factory=lambda: _env("EMBEDDING_MODEL", ""))
-    vector_store: str = field(default_factory=lambda: _env("VECTOR_STORE", "chroma"))
+    database_url: str = field(default_factory=lambda: _env("DATABASE_URL", _env("POSTGRES_URL", _env("PGVECTOR_URL", ""))))
+    vector_store: str = field(default_factory=lambda: _env("VECTOR_STORE", ""))
     chroma_dir: Path = field(default_factory=lambda: Path(_env("CHROMA_DIR", str(ROOT / ".data" / "chroma"))))
-    pg_connection: str = field(default_factory=lambda: _env("PGVECTOR_URL", ""))
     history_db: str = field(default_factory=lambda: _env("HISTORY_DB", f"sqlite:///{ROOT / '.data' / 'history.db'}"))
     knowledge_dir: Path = field(default_factory=lambda: Path(_env("KNOWLEDGE_DIR", str(ROOT / "knowledge"))))
     top_k: int = field(default_factory=lambda: int(_env("TOP_K", "4")))
@@ -70,6 +74,10 @@ class Settings:
     history_turns: int = field(default_factory=lambda: int(_env("HISTORY_TURNS", "6")))
     chunk_size: int = field(default_factory=lambda: int(_env("CHUNK_SIZE", "900")))
     chunk_overlap: int = field(default_factory=lambda: int(_env("CHUNK_OVERLAP", "120")))
+
+    def __post_init__(self):
+        if not self.vector_store:
+            self.vector_store = "pgvector" if self.database_url else "chroma"
 
     @property
     def collection(self) -> str:

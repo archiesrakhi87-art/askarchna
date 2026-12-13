@@ -36,13 +36,11 @@ EXAMPLES = {
 @st.cache_resource(show_spinner="Loading the knowledge base…")
 def load_bot():
     from askarchna.assistant import AppAssistant
-    from askarchna.ingest import build_index
-    from askarchna.vectorstore import get_vector_store
+    from askarchna.ingest import ensure_index
 
     settings = Settings()
-    # First run on a fresh host: build the index before the assistant opens the collection.
-    if settings.vector_store == "chroma" and not get_vector_store(settings.collection, settings).get(limit=1)["ids"]:
-        build_index(settings)
+    # First run, or the knowledge pages changed: (re)build the index before the assistant opens it.
+    ensure_index(settings)
     return AppAssistant(settings)
 
 

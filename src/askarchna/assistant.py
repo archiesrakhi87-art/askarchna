@@ -3,7 +3,8 @@ answer with numbered citations, then validate the citations.
 
 Two kinds of memory:
 
-* Short-term: the conversation's messages, kept per session by a LangGraph checkpointer (SQLite). The last
+* Short-term: the conversation's messages, kept per session by a LangGraph checkpointer (Postgres when
+  DATABASE_URL is set, otherwise a local SQLite file). The last
   few turns are used to rewrite follow-ups like "and the yearly price?" into standalone questions.
 * Long-term: every finished exchange is embedded into a separate vector-store collection, keyed by session.
   When an older exchange is relevant to the new question, it is recalled even after it has scrolled out
@@ -12,11 +13,12 @@ Two kinds of memory:
 
 from __future__ import annotations
 
+import atexit
+
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-import sqlite3
 from pathlib import Path
 from typing import Annotated, TypedDict
 
@@ -24,7 +26,6 @@ from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 
@@ -118,6 +119,30 @@ def check_citations(answer: str, n_sources: int) -> tuple[list[int], list[int]]:
     return valid, invalid
 
 
+def make_checkpointer(settings: Settings):
+    """Chat history store: Postgres for hosting (no local disk needed), SQLite for local runs."""
+    if settings.database_url:
+        from langgraph.checkpoint.postgres import PostgresSaver
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+
+        from .db import libpq_url
+
+        pool = ConnectionPool(libpq_url(settings.database_url), min_size=0, max_size=2, open=True,
+                              kwargs={"autocommit": True, "prepare_threshold": None, "row_factory": dict_row})
+        atexit.register(pool.close)
+        saver = PostgresSaver(pool)
+        saver.setup()  # creates its tables once; safe to repeat
+        return saver
+    import sqlite3
+
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    db = Path(settings.history_db.removeprefix("sqlite:///"))
+    db.parent.mkdir(parents=True, exist_ok=True)
+    return SqliteSaver(sqlite3.connect(str(db), check_same_thread=False))
+
+
 class AppAssistant:
     """LangGraph pipeline: condense -> retrieve (knowledge base + long-term memory) -> generate -> remember."""
 
@@ -127,9 +152,7 @@ class AppAssistant:
         self.embeddings = embeddings or get_embeddings(self.settings)
         self.kb = get_vector_store(self.settings.collection, self.settings, self.embeddings)
         self.memory = get_vector_store(self.settings.memory_collection, self.settings, self.embeddings)
-        db = Path(self.settings.history_db.removeprefix("sqlite:///"))
-        db.parent.mkdir(parents=True, exist_ok=True)
-        self.checkpointer = SqliteSaver(sqlite3.connect(str(db), check_same_thread=False))
+        self.checkpointer = make_checkpointer(self.settings)
         self.graph = self._build_graph().compile(checkpointer=self.checkpointer)
 
     # ---- graph nodes ------------------------------------------------------------------------------
@@ -224,7 +247,9 @@ class AppAssistant:
     def reset(self, app: str, session_id: str) -> None:
         key = f"{app}:{session_id}"
         self.checkpointer.delete_thread(key)
-        try:
+        if self.settings.vector_store == "pgvector":
+            from .db import delete_session_memories
+
+            delete_session_memories(self.settings.database_url, self.settings.memory_collection, key)
+        else:
             self.memory.delete(where={"session": key})  # Chroma
-        except TypeError:
-            pass
