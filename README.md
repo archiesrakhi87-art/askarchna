@@ -67,7 +67,7 @@ The API runs as one Python function on Vercel's free Hobby plan (`main.py` expos
 
 1. Create a free Supabase project. In Connect, copy the **Session pooler** connection string.
 2. Import this repo in Vercel (framework preset: Other).
-3. Add environment variables in Vercel: `GOOGLE_API_KEY` (Google AI Studio), `DATABASE_URL` (the Supabase string) and `ALLOWED_ORIGINS` (the sites that embed the widget). To share an existing app's database, also set `DATABASE_SCHEMA=askarchna` so every AskArchna table lives in its own schema. Neon from the Vercel Marketplace works too: its `DATABASE_URL_UNPOOLED` is used when present.
+3. Add environment variables in Vercel: `GOOGLE_API_KEY` (Google AI Studio), `DATABASE_URL` (the Supabase string) and `ALLOWED_ORIGINS` (the sites that embed the widget). `vercel.json` runs the function in Tokyo (`hnd1`), next to the database; change `regions` if your database lives elsewhere. To share an existing app's database, also set `DATABASE_SCHEMA=askarchna` so every AskArchna table lives in its own schema. Neon from the Vercel Marketplace works too: its `DATABASE_URL_UNPOOLED` is used when present.
 4. Deploy. The first request builds the index into Postgres once (an advisory lock stops parallel builds); later requests reuse it until the knowledge files change.
 
 `vercel.json` runs a daily cron on `/health?db=1`, which touches the database so a quiet Supabase project isn't paused. Each visitor gets 20 questions per 10 minutes (`RATE_LIMIT_PER_10_MIN`). Hosted dependencies install to about 260 MB, under Vercel's 500 MB Python limit; Chroma, SQLite history and the offline embeddings are in the `local` extra.
