@@ -97,3 +97,12 @@ def test_portfolio_refusal_points_to_contact():
     from askarchna.config import app_refusal
     assert "Contact section" in app_refusal("portfolio")
     assert app_refusal("spendzen") == "I can't answer that from the SpendZen help content."
+
+
+def test_api_limits_each_visitor(monkeypatch):
+    pytest.importorskip("fastapi")
+    from askarchna import server
+    monkeypatch.setattr(server, "RATE_LIMIT", 2)
+    server._hits.clear()
+    assert server._allow("1.2.3.4") and server._allow("1.2.3.4")
+    assert not server._allow("1.2.3.4") and server._allow("5.6.7.8")

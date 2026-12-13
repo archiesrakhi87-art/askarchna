@@ -61,6 +61,10 @@ Retrieval with the offline hashing baseline (word matching only, no neural model
 | hashing (offline baseline) | 0.66 | 0.94 | 0.77 |
 | gemini-embedding-001 | not measured yet | | |
 
+## Deploy the API for free
+
+`render.yaml` describes one free Render web service. Create a Blueprint from this repo in Render and paste a Google AI Studio key when it asks for `GOOGLE_API_KEY`. The free service sleeps after 15 minutes without traffic and takes about a minute to wake, and its disk is temporary, so the index is rebuilt on start and chat memory resets on restart. Each visitor gets 20 questions per 10 minutes (`RATE_LIMIT_PER_10_MIN`).
+
 ## Chat widget for a website
 
 `widget/askarchna-widget.js` adds an "AskArchna" chat button to any static page. It calls `POST /chat` and renders answers as plain text with their sources:
