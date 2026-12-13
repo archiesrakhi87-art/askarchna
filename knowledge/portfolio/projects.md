@@ -5,7 +5,7 @@
 A web app that lets businesses and households track recurring spend without linking a bank account.
 
 - AI receipt import: Gemini pulls vendor, cost, billing cycle and renewal date out of emails, using structured function-calling output with a confidence score.
-- Eight user roles enforced with Postgres row-level security, plus an approval workflow, audit log and plan-based billing with webhook sync.
+- Eight user roles enforced with Postgres row-level security, plus an approval workflow, audit log and plan-based billing with Paddle webhook sync.
 - Renewal reminders and price-increase alerts from a secured daily cron job.
 - A two-workflow n8n marketing pipeline: GPT writes ad concepts and a 5-scene script, JSON2Video renders the video, and a Google Sheets approval step posts it to LinkedIn through the REST API.
 - Tech: React, TypeScript, Tailwind, Supabase, Postgres row-level security, Gemini API, n8n, Vercel.

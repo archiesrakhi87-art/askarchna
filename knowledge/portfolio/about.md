@@ -6,7 +6,7 @@ Archna Kumari is an AI Automation and Generative AI Developer and a Dell Boomi c
 
 She builds GenAI systems that ship: three live apps, a citation-grounded RAG system with its own evaluation harness, and n8n workflows that use the OpenAI, Claude and Gemini APIs with structured outputs, embeddings, a vector store and human approval steps.
 
-Before GenAI she configured Kronos workforce management systems as a consultant, and before that she taught science for eight years, so she can explain technical systems clearly to the people who use them.
+Before GenAI she configured Kronos workforce management systems as a consultant, and before that she taught science for six years, so she can explain technical systems clearly to the people who use them.
 
 ## At a glance
 
