@@ -6,3 +6,4 @@ widget/
 streamlit_app.py
 .data/
 .venv/
+build/
