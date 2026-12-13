@@ -5,12 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "askarchna"
 version = "0.1.0"
-description = "LangChain RAG assistant for SpendZen and UrbanrisePro: vector store, citations, conversation memory"
+description = "AskArchna: LangChain + LangGraph RAG assistant for SpendZen, UrbanrisePro and Archna's portfolio: vector store, citations, conversation memory"
 requires-python = ">=3.10"
 dependencies = [
     "langchain-core>=1.0",
     "langchain-text-splitters>=1.0",
     "langchain-chroma>=1.0",
+    "langgraph>=1.0",
+    "langgraph-checkpoint-sqlite>=3.0",
     "chromadb>=1.0",
     "scikit-learn>=1.4",
     "numpy>=1.26",
