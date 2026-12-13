@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "askarchna"
+version = "0.1.0"
+description = "LangChain RAG assistant for SpendZen and UrbanrisePro: vector store, citations, conversation memory"
+requires-python = ">=3.10"
+dependencies = [
+    "langchain-core>=1.0",
+    "langchain-text-splitters>=1.0",
+    "langchain-chroma>=1.0",
+    "chromadb>=1.0",
+    "scikit-learn>=1.4",
+    "numpy>=1.26",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+gemini = ["langchain-google-genai>=4.0"]
+groq = ["langchain-groq>=1.0"]
+openai = ["langchain-openai>=1.0"]
+anthropic = ["langchain-anthropic>=1.0"]
+huggingface = ["langchain-huggingface>=1.0", "sentence-transformers>=3.0"]
+pgvector = ["langchain-postgres>=0.0.15", "psycopg[binary]>=3.2"]
+ui = ["streamlit>=1.36"]
+api = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+askarchna = "askarchna.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

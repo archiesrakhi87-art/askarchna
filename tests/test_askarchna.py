@@ -1,0 +1,99 @@
+"""Offline tests: hashing embeddings, Chroma in a temp folder, and fake chat models. No keys, no network."""
+
+from __future__ import annotations
+
+import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+from askarchna.assistant import AppAssistant, check_citations
+from askarchna.config import ROOT, Settings
+from askarchna.ingest import build_index, load_documents, split_documents
+from askarchna.llm import EchoSourcesLLM
+
+
+@pytest.fixture()
+def settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("EMBEDDINGS", "hashing")
+    monkeypatch.setenv("VECTOR_STORE", "chroma")
+    monkeypatch.setenv("CHROMA_DIR", str(tmp_path / "chroma"))
+    monkeypatch.setenv("HISTORY_DB", f"sqlite:///{tmp_path / 'history.db'}")
+    s = Settings()
+    build_index(s)
+    return s
+
+
+def test_chunks_carry_app_and_heading_trail():
+    chunks = split_documents(load_documents(ROOT / "knowledge"))
+    assert {c.metadata["app"] for c in chunks} == {"spendzen", "urbanrisepro", "portfolio"}
+    assert all(c.metadata["section"] for c in chunks)
+    assert len({c.metadata["chunk_id"] for c in chunks}) == len(chunks)
+
+
+def test_retrieval_is_filtered_to_one_app(settings):
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    docs = bot.kb.similarity_search("how much does it cost", k=6, filter={"app": "urbanrisepro"})
+    assert docs and all(d.metadata["app"] == "urbanrisepro" for d in docs)
+
+
+def test_answer_cites_real_sources_and_saves_history(settings):
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    reply = bot.ask("spendzen", "s1", "Do I need to connect my bank account?")
+    assert reply.cited == [1] and not reply.invalid_citations
+    assert reply.sources[0].file.startswith("spendzen/")
+    assert [m.type for m in bot.history("spendzen", "s1")] == ["human", "ai"]
+
+
+def test_follow_up_is_condensed_with_history(settings):
+    llm = GenericFakeChatModel(messages=iter([
+        AIMessage(content="SpendZen never asks for bank credentials [1]."),
+        AIMessage(content="What does the SpendZen Plus plan cost per year?"),   # condensed question
+        AIMessage(content="Plus is $26 per year [1]."),
+    ]))
+    bot = AppAssistant(settings, llm=llm)
+    bot.ask("spendzen", "s2", "Do I need my bank?")
+    reply = bot.ask("spendzen", "s2", "and Plus yearly?")
+    assert reply.standalone_question == "What does the SpendZen Plus plan cost per year?"
+    assert any("pricing" in s.file for s in reply.sources)
+
+
+def test_long_term_memory_recalls_turns_outside_the_window(settings):
+    settings.history_turns = 1
+    settings.memory_k = 3
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    bot.ask("urbanrisepro", "s3", "I need an electrician in Kalpakkam")
+    bot.ask("urbanrisepro", "s3", "How do I pay for a booking?")
+    reply = bot.ask("urbanrisepro", "s3", "Which electrician in Kalpakkam did I ask about?")
+    assert any("electrician in Kalpakkam" in m for m in reply.memories)
+
+
+def test_memory_is_private_to_each_session(settings):
+    settings.history_turns = 1
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    bot.ask("urbanrisepro", "alice", "I need an electrician in Kalpakkam")
+    reply = bot.ask("urbanrisepro", "bob", "electrician in Kalpakkam")
+    assert reply.memories == []
+
+
+def test_invalid_citations_are_flagged():
+    assert check_citations("Yes [1], and [3] and [1].", 2) == ([1], [3])
+
+
+def test_reset_clears_history(settings):
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    bot.ask("spendzen", "s4", "What plans are there?")
+    bot.reset("spendzen", "s4")
+    assert bot.history("spendzen", "s4") == []
+
+
+def test_portfolio_assistant_answers_about_her_work(settings):
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    reply = bot.ask("portfolio", "p1", "Which Dell Boomi certifications does she have?")
+    assert reply.sources and all(s.file.startswith("portfolio/") for s in reply.sources)
+    assert reply.cited == [1] and not reply.abstained
+
+
+def test_portfolio_refusal_points_to_contact():
+    from askarchna.config import app_refusal
+    assert "Contact section" in app_refusal("portfolio")
+    assert app_refusal("spendzen") == "I can't answer that from the SpendZen help content."

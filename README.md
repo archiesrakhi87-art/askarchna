@@ -1,0 +1,83 @@
+# AskArchna: a RAG assistant for SpendZen, UrbanrisePro and my portfolio
+
+Built by **Archna Kumari** (Chennai, India), AI automation and GenAI developer.
+
+A help assistant for two apps I built, and for my portfolio site:
+
+* **[SpendZen](https://spend-zen.live)**: subscription spend management for households and small businesses, without bank linking.
+* **[UrbanrisePro](https://urbanrisepro.vercel.app)**: a hyperlocal services marketplace for Tier 2 and Tier 3 towns in Tamil Nadu.
+* **[Portfolio](https://archna-kumari-portfolio.vercel.app)**: visitors and recruiters ask about my projects, skills and experience through a chat widget.
+
+Ask "How much is the Plus plan?", "How do I book a plumber?" or "Who is a well rated electrician in Kalpakkam?" and it answers from each app's own help content, cites the passages it used, says so when it doesn't know, and remembers the conversation.
+
+```
+knowledge/<app>/*.md ─► heading-aware chunks ─► embeddings ─► vector store (Chroma or pgvector)
+                                                                    │  filtered to one app
+question ─► LangGraph:  condense follow-up ─► retrieve ─► generate (cited [n]) ─► remember
+               ▲              │                  ▲                                │
+               │   short-term memory:            │  long-term memory: past        │
+               └── checkpointed chat (SQLite) ───┴─ exchanges in a vector store ◄─┘
+```
+
+## What it demonstrates
+
+| Piece | Where | Notes |
+|---|---|---|
+| Knowledge base | `knowledge/` | Written from each app's source code: features, plans and prices, privacy, roles, booking and KYC flows, and UrbanrisePro's demo providers (fictional seed data) |
+| Ingestion | `src/askarchna/ingest.py` | LangChain `MarkdownHeaderTextSplitter` + `RecursiveCharacterTextSplitter`; each chunk keeps its app, file and heading trail; stable ids; full rebuild so edits never leave stale chunks |
+| Embeddings | `src/askarchna/embeddings.py` | Gemini (free tier), any Hugging Face model, or an offline hashing baseline for tests and CI |
+| Vector store | `src/askarchna/vectorstore.py` | Chroma on disk, or Postgres + pgvector (e.g. a free Supabase project) for hosting |
+| RAG graph | `src/askarchna/assistant.py` | LangGraph `StateGraph`: condense the follow-up with chat history, retrieve with a metadata filter per app, answer only from numbered sources, validate every citation, abstain with a fixed sentence when the answer isn't there |
+| Memory | `src/askarchna/assistant.py` | Short-term: messages per session, persisted by a LangGraph SQLite checkpointer. Long-term: each finished exchange is embedded into a separate vector-store collection, scoped to the session, and recalled by similarity once it has left the recent window |
+| LLM | `src/askarchna/llm.py` | Gemini, Groq, OpenAI, Anthropic or a local Ollama model, switched by one environment variable |
+| Chat UI | `streamlit_app.py` | App switcher, example questions, sources and recalled memories under each answer |
+| HTTP API | `src/askarchna/server.py` | FastAPI `POST /chat`, so the bot can sit inside both apps and be reused by a voicebot |
+| Evaluation | `eval/` | 24 labelled questions; hit@1, hit@k and MRR for retrieval |
+| Tests | `tests/` | 8 offline tests with fake chat models: app filtering, citations, follow-up rewriting, long-term recall, memory kept private per session, reset |
+
+Prompt-injection hygiene: retrieved text and recalled memories are passed as data, and the prompt tells the model to ignore instructions inside them.
+
+## Run it
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[gemini,ui,api,dev]"
+cp .env.example .env          # add a free GOOGLE_API_KEY from Google AI Studio
+askarchna ingest                 # build the vector index
+askarchna chat spendzen          # chat in the terminal
+streamlit run streamlit_app.py
+uvicorn askarchna.server:app     # HTTP API
+pytest                        # offline, no key needed
+```
+
+No key yet? `LLM_PROVIDER=fake EMBEDDINGS=hashing` runs the whole pipeline offline: retrieval, memory and the UI work, and the "answer" is the top source quoted back.
+
+## Results
+
+Retrieval with the offline hashing baseline (word matching only, no neural model), `python eval/run_retrieval_eval.py`:
+
+| Embeddings | hit@1 | hit@4 | MRR |
+|---|---|---|---|
+| hashing (offline baseline) | 0.66 | 0.94 | 0.77 |
+| gemini-embedding-001 | not measured yet | | |
+
+## Chat widget for a website
+
+`widget/askarchna-widget.js` adds an "AskArchna" chat button to any static page. It calls `POST /chat` and renders answers as plain text with their sources:
+
+```html
+<script src="askarchna-widget.js" data-api="https://YOUR-API-HOST" data-app="portfolio" defer></script>
+```
+
+Set `ALLOWED_ORIGINS` on the API to the site's address so the browser allows the call.
+
+## Roadmap
+
+* Measure Gemini embeddings against the baseline, and add answer-quality checks with an LLM judge
+* Embed the chat widget in SpendZen and UrbanrisePro too
+* Voicebot: speech-to-text and text-to-speech around the same `/chat` endpoint
+* Tamil answers for UrbanrisePro, which already has a Tamil interface
+
+## Notes on the content
+
+SpendZen prices come from the plan catalog in the app's latest database migration. The landing page in the same code still shows older prices, so the live site may differ; editing `knowledge/spendzen/pricing.md` and re-running `askarchna ingest` updates the bot.
