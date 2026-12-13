@@ -126,7 +126,9 @@ def make_checkpointer(settings: Settings):
         from psycopg.rows import dict_row
         from psycopg_pool import ConnectionPool
 
-        from .db import libpq_url
+        from .db import get_engine, libpq_url
+
+        get_engine(settings.database_url)  # creates DATABASE_SCHEMA first, if one is set
 
         pool = ConnectionPool(libpq_url(settings.database_url), min_size=0, max_size=2, open=True,
                               kwargs={"autocommit": True, "prepare_threshold": None, "row_factory": dict_row})

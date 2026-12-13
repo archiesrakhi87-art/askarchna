@@ -6,14 +6,29 @@ the same code runs behind a transaction-mode pooler too.
 
 from __future__ import annotations
 
+import os
+import re
 from functools import lru_cache
+from urllib.parse import quote
+
+
+def schema() -> str:
+    """DATABASE_SCHEMA keeps AskArchna's tables in their own schema when it shares a database with an app."""
+    name = os.environ.get("DATABASE_SCHEMA", "").strip()
+    if name and not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", name):
+        raise ValueError("DATABASE_SCHEMA must be lower-case letters, digits and underscores")
+    return name
 
 
 def sqlalchemy_url(url: str) -> str:
     """postgres://... or postgresql://... -> postgresql+psycopg://... (psycopg 3 driver)."""
     for prefix in ("postgresql+psycopg://", "postgresql://", "postgres://"):
         if url.startswith(prefix):
-            return "postgresql+psycopg://" + url[len(prefix):]
+            out = "postgresql+psycopg://" + url[len(prefix):]
+            if schema() and "search_path" not in out:
+                path = quote(f"-csearch_path={schema()},public,extensions", safe="")
+                out += ("&" if "?" in out else "?") + "options=" + path
+            return out
     raise ValueError("DATABASE_URL must start with postgresql:// or postgres://")
 
 
@@ -27,8 +42,12 @@ def get_engine(url: str):
     from sqlalchemy import create_engine
 
     # Small pool: a serverless function instance serves one request at a time.
-    return create_engine(sqlalchemy_url(url), pool_size=2, max_overflow=2, pool_pre_ping=True,
-                         pool_recycle=300, connect_args={"prepare_threshold": None})
+    engine = create_engine(sqlalchemy_url(url), pool_size=2, max_overflow=2, pool_pre_ping=True,
+                           pool_recycle=300, connect_args={"prepare_threshold": None})
+    if schema():
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{schema()}"')
+    return engine
 
 
 def get_meta(url: str, key: str) -> str | None:

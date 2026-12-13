@@ -64,7 +64,7 @@ class Settings:
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", ""))
     embeddings: str = field(default_factory=lambda: _env("EMBEDDINGS", "hashing"))
     embedding_model: str = field(default_factory=lambda: _env("EMBEDDING_MODEL", ""))
-    database_url: str = field(default_factory=lambda: _env("DATABASE_URL", _env("POSTGRES_URL", _env("PGVECTOR_URL", ""))))
+    database_url: str = field(default_factory=lambda: _env("DATABASE_URL_UNPOOLED", _env("DATABASE_URL", _env("POSTGRES_URL", _env("PGVECTOR_URL", "")))))
     vector_store: str = field(default_factory=lambda: _env("VECTOR_STORE", ""))
     chroma_dir: Path = field(default_factory=lambda: Path(_env("CHROMA_DIR", str(ROOT / ".data" / "chroma"))))
     history_db: str = field(default_factory=lambda: _env("HISTORY_DB", f"sqlite:///{ROOT / '.data' / 'history.db'}"))
