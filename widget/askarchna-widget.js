@@ -11,13 +11,15 @@
   var API = (script && script.dataset.api || "").replace(/\/+$/, "");
   var APP = (script && script.dataset.app) || "portfolio";
   var TITLE = (script && script.dataset.title) || "AskArchna";
-  if (!API) { console.warn("askarchna-widget: set data-api to the chatbot API address"); return; }
+  // With no data-api yet, the button still shows and explains that answers are coming soon.
+  var OFFLINE = !API;
 
   var KEY = "askarchna-session-" + APP;
-  var session = sessionStorage.getItem(KEY);
+  var session = null;
+  try { session = window.sessionStorage.getItem(KEY); } catch (e) { /* storage blocked: use a per-page id */ }
   if (!session) {
-    session = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/[^a-zA-Z0-9-]/g, "").slice(0, 36);
-    sessionStorage.setItem(KEY, session);
+    session = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/[^a-zA-Z0-9-]/g, "").slice(0, 36);
+    try { window.sessionStorage.setItem(KEY, session); } catch (e) { /* ignore */ }
   }
 
   var css = "" +
@@ -54,12 +56,19 @@
   function toggle(open) { panel.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); if (open) input.focus(); }
   btn.addEventListener("click", function () { toggle(!panel.classList.contains("open")); });
   close.addEventListener("click", function () { toggle(false); });
-  add("Hi! Ask me about Archna's projects, skills or experience.", "ab-bot");
+  add(OFFLINE
+    ? "Hi, I'm AskArchna. I'm getting set up and will answer questions about Archna's work here soon. Until then, her projects, skills and experience are all on this page, and the Contact section reaches her directly."
+    : "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience.", "ab-bot");
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var q = input.value.trim(); if (!q) return;
-    add(q, "ab-me"); input.value = ""; send.disabled = true;
+    add(q, "ab-me"); input.value = "";
+    if (OFFLINE) {
+      add("I can't answer yet because I'm still being set up. Please check back soon, or use the Contact section to reach Archna.", "ab-bot");
+      return;
+    }
+    send.disabled = true;
     var pending = add("Thinking…", "ab-bot");
     fetch(API + "/chat", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ app: APP, session_id: session, message: q }) })
