@@ -31,7 +31,8 @@ question ─► LangGraph:  condense follow-up ─► retrieve ─► generate (
 | Memory | `src/askarchna/assistant.py` | Short-term: messages per session, persisted by a LangGraph SQLite checkpointer. Long-term: each finished exchange is embedded into a separate vector-store collection, scoped to the session, and recalled by similarity once it has left the recent window |
 | LLM | `src/askarchna/llm.py` | Gemini, Groq, OpenAI, Anthropic or a local Ollama model, switched by one environment variable |
 | Chat UI | `streamlit_app.py` | App switcher, example questions, sources and recalled memories under each answer |
-| HTTP API | `src/askarchna/server.py` | FastAPI `POST /chat`, so the bot can sit inside both apps and be reused by a voicebot |
+| HTTP API | `src/askarchna/server.py` | FastAPI `POST /chat`, so the bot can sit inside both apps, and `POST /voice` for spoken questions |
+| Voicebot | `src/askarchna/stt.py`, `widget/` | Speech-to-text with Whisper on Groq, the same RAG graph and memory, and the answer read aloud by the browser's own voice |
 | Evaluation | `eval/` | 24 labelled questions; hit@1, hit@k and MRR for retrieval |
 | Tests | `tests/` | 8 offline tests with fake chat models: app filtering, citations, follow-up rewriting, long-term recall, memory kept private per session, reset |
 
@@ -82,11 +83,27 @@ The API runs as one Python function on Vercel's free Hobby plan (`main.py` expos
 
 Set `ALLOWED_ORIGINS` on the API to the site's address so the browser allows the call.
 
+## Voicebot
+
+Voice is a thin layer around the same RAG, not a second bot:
+
+```
+tap Speak ─► MediaRecorder (≤ 30 s) ─► POST /voice ─► Whisper on Groq (speech-to-text)
+                                                      │
+                     spoken by the browser ◄─ answer + sources ◄─ the same LangGraph RAG, same session memory
+```
+
+* **Speech-to-text:** `whisper-large-v3-turbo` on Groq (`STT_MODEL` to change it), using the same `GROQ_API_KEY` as the chat. A short vocabulary hint helps it spell names like SpendZen and UrbanrisePro.
+* **Text-to-speech:** the browser's `speechSynthesis`, so it costs nothing and needs no key. Citation marks are stripped before speaking, and long answers are spoken sentence by sentence.
+* **Why Whisper rather than the browser's own speech recognition:** browser recognition is missing in Firefox and Edge, while a recording works everywhere.
+* Voice and typed questions share one session, so "and how much is the yearly plan?" works after a spoken question. Both count toward the same per-visitor limit.
+* `POST /voice?app=portfolio&session_id=...&lang=en` takes the raw recording as the body (`Content-Type: audio/webm` or `audio/mp4`) and returns `{transcript, answer, sources, abstained}`.
+
 ## Roadmap
 
 * Measure Gemini embeddings against the baseline, and add answer-quality checks with an LLM judge
 * Embed the chat widget in SpendZen and UrbanrisePro too
-* Voicebot: speech-to-text and text-to-speech around the same `/chat` endpoint
+* A more natural voice for the voicebot (for example Deepgram Aura) behind the same `/voice` endpoint
 * Tamil answers for UrbanrisePro, which already has a Tamil interface
 
 ## Notes on the content

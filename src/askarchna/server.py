@@ -1,6 +1,7 @@
-"""HTTP API so the chatbot can be embedded in SpendZen and UrbanrisePro (and reused by the voicebot).
+"""HTTP API so the chatbot can be embedded in SpendZen and UrbanrisePro, and spoken to through the voicebot.
 
 Run: ``uvicorn askarchna.server:app --reload`` then POST /chat {"app": "spendzen", "session_id": "...", "message": "..."}
+Voice: POST /voice?app=portfolio&session_id=... with the raw recording as the body (Content-Type audio/webm).
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ import time
 from collections import defaultdict, deque
 from functools import lru_cache
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -159,6 +161,7 @@ _CHAT_REASONS = (
     ("permission_denied", "the Gemini key is not allowed to use this model"),
     ("invalid api key", "the AI key was rejected (check GROQ_API_KEY or GOOGLE_API_KEY)"),
     ("api key", "no AI key found (add GROQ_API_KEY or GOOGLE_API_KEY)"),
+    ("groq_api_key", "no AI key found (add GROQ_API_KEY or GOOGLE_API_KEY)"),
     ("google_api_key", "no AI key found (add GROQ_API_KEY or GOOGLE_API_KEY)"),
     ("credentials", "no AI key found (add GROQ_API_KEY or GOOGLE_API_KEY)"),
     ("rate limit", "the free AI quota is used up for now"),
@@ -197,23 +200,73 @@ def _chat_reason(exc: Exception) -> str:
     return f"The assistant is not available right now ({type(exc).__name__})."
 
 
-@app.post("/chat", response_model=ChatOut)
-def chat(body: ChatIn, request: Request) -> ChatOut:
-    client = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
-    if not _allow(client):
-        raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
-    if body.app not in APPS:
-        raise HTTPException(400, f"app must be one of {sorted(APPS)}")
+def _client(request: Request) -> str:
+    return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
+
+
+def _answer(app_key: str, session_id: str, message: str) -> ChatOut:
+    """The one RAG path that both the chat box and the voicebot use."""
     stage = "while building the index"
     try:
         bot = _bot()
         stage = "while answering"
-        reply = bot.ask(body.app, body.session_id, body.message)
-    except HTTPException:
-        raise
+        reply = bot.ask(app_key, session_id, message)
     except Exception as exc:  # log the details for the owner, show visitors a short, safe reason
         log.exception("chat failed %s", stage)
         _bot.cache_clear()
         raise HTTPException(503, f"{_chat_reason(exc)} [{stage}]") from None
     return ChatOut(answer=reply.answer, abstained=reply.abstained,
                    sources=[SourceOut(number=s.number, section=s.section, file=s.file) for s in reply.cited_sources])
+
+
+@app.post("/chat", response_model=ChatOut)
+def chat(body: ChatIn, request: Request) -> ChatOut:
+    if not _allow(_client(request)):
+        raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
+    if body.app not in APPS:
+        raise HTTPException(400, f"app must be one of {sorted(APPS)}")
+    return _answer(body.app, body.session_id, body.message)
+
+
+class VoiceOut(ChatOut):
+    transcript: str
+
+
+# Vercel caps a request body at 4.5 MB; a 30 second voice note is about 0.2 MB.
+VOICE_MAX_BYTES = int(os.environ.get("VOICE_MAX_BYTES", str(4_000_000)))
+
+
+@app.post("/voice", response_model=VoiceOut)
+async def voice(request: Request,
+                app_key: str = Query(alias="app"),
+                session_id: str = Query(min_length=4, max_length=64),
+                lang: str | None = Query(default=None, pattern=r"^[a-z]{2}$")) -> VoiceOut:
+    """Voicebot: the body is the raw recording (Content-Type audio/webm, audio/mp4, ...).
+
+    Whisper turns it into text, then it is answered exactly like a typed question, in the same
+    session, so voice and typed questions share one memory. The browser speaks the answer.
+    """
+    from . import stt
+
+    if not _allow(_client(request)):
+        raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
+    if app_key not in APPS:
+        raise HTTPException(400, f"app must be one of {sorted(APPS)}")
+    content_type = request.headers.get("content-type", "")
+    if not stt.extension_for(content_type):
+        raise HTTPException(415, "Send the recording as audio (for example audio/webm or audio/mp4).")
+    audio = await request.body()
+    if not audio:
+        raise HTTPException(400, "The recording was empty.")
+    if len(audio) > VOICE_MAX_BYTES:
+        raise HTTPException(413, "That recording is too long. Please ask in under 30 seconds.")
+    try:
+        transcript = await run_in_threadpool(stt.transcribe, audio, content_type, lang)
+    except Exception as exc:
+        log.exception("transcription failed")
+        raise HTTPException(503, f"{_chat_reason(exc)} [while listening]") from None
+    transcript = transcript[:1000]
+    if not transcript:
+        raise HTTPException(422, "I couldn't hear a question in that recording. Please try again.")
+    reply = await run_in_threadpool(_answer, app_key, session_id, transcript)
+    return VoiceOut(transcript=transcript, **reply.model_dump())

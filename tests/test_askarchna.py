@@ -113,3 +113,56 @@ def test_normalize_citations_handles_model_styles():
     text = normalize_citations("Built SpendZen【3】 and DocQA【1†L2-L5】, see also [2, 4].")
     assert text == "Built SpendZen[3] and DocQA[1], see also [2][4]."
     assert check_citations(text, 4) == ([3, 1, 2, 4], [])
+
+
+def _voice_client(monkeypatch, transcript="What is AskArchna built with?"):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from askarchna import server, stt
+    from askarchna.assistant import Reply, Source
+
+    seen = {}
+
+    def fake_transcribe(audio, content_type, language=None):
+        seen.update(audio=audio, content_type=content_type, language=language)
+        return transcript
+
+    class FakeBot:
+        def ask(self, app, session_id, message):
+            seen.update(app=app, session_id=session_id, message=message)
+            src = Source(1, "Projects", "AskArchna", "portfolio/projects.md", "built with LangChain")
+            return Reply(answer="LangChain and LangGraph [1].", standalone_question=message, sources=[src], cited=[1])
+
+    monkeypatch.setattr(stt, "transcribe", fake_transcribe)
+    monkeypatch.setattr(server, "_bot", lambda: FakeBot())
+    server._hits.clear()
+    return TestClient(server.app), seen
+
+
+def test_voice_answers_the_transcribed_question_in_the_same_session(monkeypatch):
+    client, seen = _voice_client(monkeypatch)
+    r = client.post("/voice?app=portfolio&session_id=abcd1234&lang=en", content=b"fake-opus",
+                    headers={"Content-Type": "audio/webm;codecs=opus"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["transcript"] == "What is AskArchna built with?"
+    assert body["answer"].startswith("LangChain") and body["sources"][0]["section"] == "AskArchna"
+    assert seen["message"] == body["transcript"] and seen["session_id"] == "abcd1234"
+    assert seen["audio"] == b"fake-opus" and seen["language"] == "en"
+
+
+def test_voice_rejects_non_audio_empty_and_silent_recordings(monkeypatch):
+    client, _ = _voice_client(monkeypatch, transcript="")
+    q = "/voice?app=portfolio&session_id=abcd1234"
+    assert client.post(q, content=b"x", headers={"Content-Type": "text/plain"}).status_code == 415
+    assert client.post(q, content=b"", headers={"Content-Type": "audio/webm"}).status_code == 400
+    assert client.post(q, content=b"x", headers={"Content-Type": "audio/webm"}).status_code == 422
+    assert client.post("/voice?app=nope&session_id=abcd1234", content=b"x",
+                       headers={"Content-Type": "audio/webm"}).status_code == 400
+
+
+def test_stt_maps_browser_recording_types():
+    from askarchna.stt import extension_for
+    assert extension_for("audio/webm;codecs=opus") == "webm"
+    assert extension_for("audio/mp4") == "mp4"
+    assert extension_for("text/plain") is None
