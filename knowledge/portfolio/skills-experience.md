@@ -2,15 +2,15 @@
 
 ## Skills she has used hands-on
 
-- GenAI and LLM: OpenAI API, Claude API, Gemini API, prompt engineering, structured outputs, function calling, embeddings, vector store (Supabase), RAG, reranking, AI agents, chatbots, LLM evaluation.
+- GenAI and LLM: OpenAI API, Claude API, Gemini API, Groq API, LangChain, LangGraph, prompt engineering, structured outputs, function calling, embeddings, pgvector vector store (Supabase), RAG, reranking, AI agents, chatbots, LLM evaluation.
 - Automation and integration: n8n, Dell Boomi, Boomi Master Data Hub, REST APIs, Postman, webhooks, Google Sheets and Drive, LinkedIn API, YouTube API, Slack, Telegram.
-- Build and data: TypeScript, React, Node.js, Python, PostgreSQL, Supabase, SQL Server, Vercel, Git and GitHub, pytest, Lovable, Replit, Codex.
+- Build and data: TypeScript, React, Node.js, Python, FastAPI, PostgreSQL, Supabase, SQL Server, Vercel, Git and GitHub, GitHub Actions, pytest, Lovable, Replit, Codex.
 - Workforce management: Kronos Workforce Central, UKG Pro WFM, timekeeping, pay policies, accruals, scheduling, Hyperfind, BIRT reporting.
 - Ways of working: requirements, production support, incident management, testing, Jira, explaining technology to business users, self-driven work, remote work.
 
 ## Studying now (IIT Patna Generative AI for Professionals program)
 
-LangChain, LangGraph, LlamaIndex, CrewAI, MCP, Pinecone, Chroma, FAISS, voice bots, RAGAS, FastAPI and Docker. She has used LangChain, LangGraph, pgvector and FastAPI hands-on to build AskArchna, her live RAG assistant.
+LlamaIndex, CrewAI, MCP, Pinecone, Chroma, FAISS, voice bots, RAGAS and Docker. She has used LangChain, LangGraph, pgvector and FastAPI hands-on to build AskArchna, her live RAG assistant.
 
 ## Experience
 
