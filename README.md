@@ -68,7 +68,7 @@ The API runs as one Python function on Vercel's free Hobby plan (`main.py` expos
 
 1. Create a free Supabase project. In Connect, copy the **Session pooler** connection string.
 2. Import this repo in Vercel (framework preset: Other).
-3. Add environment variables in Vercel: `GROQ_API_KEY` (free at console.groq.com) or `GOOGLE_API_KEY` (Google AI Studio), `DATABASE_URL` (the Supabase string) and `ALLOWED_ORIGINS` (the sites that embed the widget). `vercel.json` runs the function in Tokyo (`hnd1`), next to the database; change `regions` if your database lives elsewhere. To share an existing app's database, also set `DATABASE_SCHEMA=askarchna` so every AskArchna table lives in its own schema. With only a Groq key, the bot answers with Groq and searches with the offline hashing embeddings; with a Gemini key it uses Gemini for both. Neon from the Vercel Marketplace works too: its `DATABASE_URL_UNPOOLED` is used when present.
+3. Add environment variables in Vercel: optionally `DEEPGRAM_API_KEY` for the voicebot's voice, then `GROQ_API_KEY` (free at console.groq.com) or `GOOGLE_API_KEY` (Google AI Studio), `DATABASE_URL` (the Supabase string) and `ALLOWED_ORIGINS` (the sites that embed the widget). `vercel.json` runs the function in Tokyo (`hnd1`), next to the database; change `regions` if your database lives elsewhere. To share an existing app's database, also set `DATABASE_SCHEMA=askarchna` so every AskArchna table lives in its own schema. With only a Groq key, the bot answers with Groq and searches with the offline hashing embeddings; with a Gemini key it uses Gemini for both. Neon from the Vercel Marketplace works too: its `DATABASE_URL_UNPOOLED` is used when present.
 4. Deploy. The first request builds the index into Postgres once (an advisory lock stops parallel builds); later requests reuse it until the knowledge files change.
 
 `vercel.json` runs a daily cron on `/health?db=1`, which touches the database so a quiet Supabase project isn't paused. Each visitor gets 20 questions per 10 minutes (`RATE_LIMIT_PER_10_MIN`). Hosted dependencies install to about 260 MB, under Vercel's 500 MB Python limit; Chroma, SQLite history and the offline embeddings are in the `local` extra.
@@ -94,16 +94,16 @@ tap Speak ─► MediaRecorder (≤ 30 s) ─► POST /voice ─► Whisper on G
 ```
 
 * **Speech-to-text:** `whisper-large-v3-turbo` on Groq (`STT_MODEL` to change it), using the same `GROQ_API_KEY` as the chat. A short vocabulary hint helps it spell names like SpendZen and UrbanrisePro.
-* **Text-to-speech:** the browser's `speechSynthesis`, so it costs nothing and needs no key. Citation marks are stripped before speaking, and long answers are spoken sentence by sentence.
+* **Text-to-speech:** Deepgram's Aura-2 voice (`DEEPGRAM_API_KEY`, voice set by `TTS_VOICE`, default `aura-2-thalia-en`). Only the bot's own answers are spoken, inside `/voice`, so there is no open text-to-speech endpoint for anyone to spend the credit on. Without the key, or if Deepgram fails, the browser's own `speechSynthesis` reads the answer instead, sentence by sentence. Citation marks are stripped before speaking either way.
 * **Why Whisper rather than the browser's own speech recognition:** browser recognition is missing in Firefox and Edge, while a recording works everywhere.
 * Voice and typed questions share one session, so "and how much is the yearly plan?" works after a spoken question. Both count toward the same per-visitor limit.
-* `POST /voice?app=portfolio&session_id=...&lang=en` takes the raw recording as the body (`Content-Type: audio/webm` or `audio/mp4`) and returns `{transcript, answer, sources, abstained}`.
+* `POST /voice?app=portfolio&session_id=...&lang=en` takes the raw recording as the body (`Content-Type: audio/webm` or `audio/mp4`) and returns `{transcript, answer, sources, abstained, audio, audio_type}` (`audio` is base64 MP3, or null for the browser voice). `/health` shows `"voice": "deepgram"` or `"browser"`.
 
 ## Roadmap
 
 * Measure Gemini embeddings against the baseline, and add answer-quality checks with an LLM judge
 * Embed the chat widget in SpendZen and UrbanrisePro too
-* A more natural voice for the voicebot (for example Deepgram Aura) behind the same `/voice` endpoint
+* Streaming the spoken answer sentence by sentence, so long answers start talking sooner
 * Tamil answers for UrbanrisePro, which already has a Tamil interface
 
 ## Notes on the content

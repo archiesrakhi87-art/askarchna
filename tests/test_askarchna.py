@@ -133,6 +133,7 @@ def _voice_client(monkeypatch, transcript="What is AskArchna built with?"):
             src = Source(1, "Projects", "AskArchna", "portfolio/projects.md", "built with LangChain")
             return Reply(answer="LangChain and LangGraph [1].", standalone_question=message, sources=[src], cited=[1])
 
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
     monkeypatch.setattr(stt, "transcribe", fake_transcribe)
     monkeypatch.setattr(server, "_bot", lambda: FakeBot())
     server._hits.clear()
@@ -149,6 +150,32 @@ def test_voice_answers_the_transcribed_question_in_the_same_session(monkeypatch)
     assert body["answer"].startswith("LangChain") and body["sources"][0]["section"] == "AskArchna"
     assert seen["message"] == body["transcript"] and seen["session_id"] == "abcd1234"
     assert seen["audio"] == b"fake-opus" and seen["language"] == "en"
+    assert body["audio"] is None  # no Deepgram key: the browser speaks
+
+
+def test_voice_returns_deepgram_audio_without_citation_marks(monkeypatch):
+    from askarchna import tts
+    client, _ = _voice_client(monkeypatch)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
+    spoken = {}
+    monkeypatch.setattr(tts, "synthesize", lambda text, timeout=15.0: spoken.setdefault("text", text) and b"ID3mp3")
+    r = client.post("/voice?app=portfolio&session_id=abcd1234", content=b"x", headers={"Content-Type": "audio/mp4"})
+    assert r.status_code == 200, r.text
+    assert spoken["text"] == "LangChain and LangGraph."
+    assert r.json()["audio"] == "SUQzbXAz" and r.json()["audio_type"] == "audio/mpeg"
+
+
+def test_voice_falls_back_to_browser_voice_when_deepgram_fails(monkeypatch):
+    from askarchna import tts
+    client, _ = _voice_client(monkeypatch)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
+
+    def broken(text, timeout=15.0):
+        raise RuntimeError("HTTP Error 402: Payment Required")
+
+    monkeypatch.setattr(tts, "synthesize", broken)
+    r = client.post("/voice?app=portfolio&session_id=abcd1234", content=b"x", headers={"Content-Type": "audio/webm"})
+    assert r.status_code == 200 and r.json()["audio"] is None and r.json()["answer"]
 
 
 def test_voice_rejects_non_audio_empty_and_silent_recordings(monkeypatch):
@@ -166,3 +193,12 @@ def test_stt_maps_browser_recording_types():
     assert extension_for("audio/webm;codecs=opus") == "webm"
     assert extension_for("audio/mp4") == "mp4"
     assert extension_for("text/plain") is None
+
+
+def test_tts_strips_citations_and_needs_a_key(monkeypatch):
+    from askarchna import tts
+    assert tts.speakable("Plus is $26 a year [1]. It renews yearly [2].") == "Plus is $26 a year. It renews yearly."
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    assert not tts.enabled()
+    with pytest.raises(RuntimeError):
+        tts.synthesize("hello")

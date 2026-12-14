@@ -6,8 +6,9 @@
  * Answers are rendered as plain text (never as HTML).
  *
  * Voice: a "Speak" button records a question (up to 30 seconds) and sends it to POST {data-api}/voice,
- * where Whisper on Groq turns it into text and the same RAG answers it. The browser then reads the
- * answer aloud with its own voice (speechSynthesis), so speaking costs nothing.
+ * where Whisper on Groq turns it into text and the same RAG answers it. The answer comes back with
+ * Deepgram audio when the API has a DEEPGRAM_API_KEY; otherwise, or if that audio can't play,
+ * the browser reads it aloud with its own voice (speechSynthesis).
  * Options: data-voice="off" hides the button; data-voice-lang="en-IN" picks the spoken accent.
  */
 (function () {
@@ -114,6 +115,26 @@
 
   // ---- Voice: record, send to /voice, read the answer aloud ----
   var recorder = null, chunks = [], timer = null, cancelled = false, speaking = false;
+  var player = window.Audio ? new Audio() : null;
+  var SILENCE = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+
+  // Phones only let a page play sound that starts from a tap, so the Stop tap primes the player.
+  function unlockAudio() {
+    if (!player) return;
+    try { player.src = SILENCE; var p = player.play(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
+  }
+
+  function done() { speaking = false; setMic("Speak", false); }
+
+  function playAnswer(data) {
+    if (!player || !data.audio) { speak(data.answer); return; }
+    speaking = true; setMic("Stop voice", false);
+    player.onended = done;
+    player.onerror = function () { player.onerror = null; speak(data.answer); };
+    player.src = "data:" + (data.audio_type || "audio/mpeg") + ";base64," + data.audio;
+    var p = player.play();
+    if (p && p.catch) p.catch(function () { player.onerror = null; speak(data.answer); });
+  }
 
   function pickType() {
     var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
@@ -125,13 +146,14 @@
 
   function stopSpeaking() {
     if (CAN_SPEAK && speaking) { window.speechSynthesis.cancel(); }
+    if (player && speaking) { player.onended = player.onerror = null; try { player.pause(); } catch (e) { /* ignore */ } }
     speaking = false;
     if (!recorder || recorder.state !== "recording") setMic("Speak", false);
   }
 
   function speak(text) {
     if (!CAN_SPEAK || !text) return;
-    var clean = text.replace(/\[\d+\]/g, "").replace(/\s+/g, " ").trim();
+    var clean = text.replace(/\s*\[\d+\]/g, "").replace(/\s+/g, " ").trim();
     // Chrome stops long utterances after about 15 seconds, so speak one sentence at a time.
     var parts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
     var voices = window.speechSynthesis.getVoices() || [];
@@ -143,7 +165,7 @@
     parts.forEach(function (part, n) {
       var u = new SpeechSynthesisUtterance(part.trim());
       u.lang = voice ? voice.lang : VOICE_LANG; if (voice) u.voice = voice;
-      if (n === parts.length - 1) { u.onend = u.onerror = function () { speaking = false; setMic("Speak", false); }; }
+      if (n === parts.length - 1) { u.onend = u.onerror = done; }
       window.speechSynthesis.speak(u);
     });
   }
@@ -163,7 +185,7 @@
       .then(function (data) {
         mine.textContent = data.transcript || "(voice question)";
         show(pending, data);
-        speak(data.answer);
+        playAnswer(data);
       })
       .catch(function (err) {
         mine.textContent = "(voice question)";
@@ -198,7 +220,7 @@
   }
 
   mic.addEventListener("click", function () {
-    if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+    if (recorder && recorder.state === "recording") { unlockAudio(); recorder.stop(); return; }
     if (speaking) { stopSpeaking(); return; }
     startRecording();
   });

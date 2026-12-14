@@ -116,6 +116,8 @@ def health(db: bool = False, llm: bool = False) -> dict:
     """Liveness check. ``?db=1`` also touches the database, which the daily cron uses so a free
     Supabase project counts as active and isn't paused."""
     out = {"ok": True, "apps": sorted(APPS)}
+    from . import tts
+    out["voice"] = "deepgram" if tts.enabled() else "browser"
     if db:
         from .config import Settings
         from .db import ping
@@ -230,6 +232,9 @@ def chat(body: ChatIn, request: Request) -> ChatOut:
 
 class VoiceOut(ChatOut):
     transcript: str
+    # The answer read aloud by Deepgram (base64 MP3). None means "use the browser's own voice".
+    audio: str | None = None
+    audio_type: str | None = None
 
 
 # Vercel caps a request body at 4.5 MB; a 30 second voice note is about 0.2 MB.
@@ -244,9 +249,12 @@ async def voice(request: Request,
     """Voicebot: the body is the raw recording (Content-Type audio/webm, audio/mp4, ...).
 
     Whisper turns it into text, then it is answered exactly like a typed question, in the same
-    session, so voice and typed questions share one memory. The browser speaks the answer.
+    session, so voice and typed questions share one memory. Deepgram reads the answer aloud when
+    DEEPGRAM_API_KEY is set; otherwise (or if it fails) the browser speaks it with its own voice.
     """
-    from . import stt
+    import base64
+
+    from . import stt, tts
 
     if not _allow(_client(request)):
         raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
@@ -269,4 +277,12 @@ async def voice(request: Request,
     if not transcript:
         raise HTTPException(422, "I couldn't hear a question in that recording. Please try again.")
     reply = await run_in_threadpool(_answer, app_key, session_id, transcript)
-    return VoiceOut(transcript=transcript, **reply.model_dump())
+    audio = None
+    if tts.enabled():
+        try:
+            mp3 = await run_in_threadpool(tts.synthesize, tts.speakable(reply.answer))
+            audio = base64.b64encode(mp3).decode()
+        except Exception as exc:  # the browser voice takes over; the answer itself is unaffected
+            log.warning("text-to-speech failed, browser voice will be used: %s", _clean(exc))
+    return VoiceOut(transcript=transcript, audio=audio, audio_type="audio/mpeg" if audio else None,
+                    **reply.model_dump())
