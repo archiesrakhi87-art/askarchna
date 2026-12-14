@@ -3,6 +3,12 @@
   "regions": [
     "hnd1"
   ],
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ],
   "crons": [
     {
       "path": "/health?db=1",
