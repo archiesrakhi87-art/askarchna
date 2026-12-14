@@ -5,6 +5,7 @@ Run: ``uvicorn askarchna.server:app --reload`` then POST /chat {"app": "spendzen
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections import defaultdict, deque
@@ -15,6 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .config import APPS
+
+log = logging.getLogger("askarchna")
 
 app = FastAPI(title="AskArchna", version="0.1.0")
 origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
@@ -109,6 +112,31 @@ def _db_reason(exc: Exception) -> str:
     return type(exc).__name__
 
 
+_CHAT_REASONS = (
+    ("api key not valid", "the Gemini key was rejected (check GOOGLE_API_KEY)"),
+    ("api_key_invalid", "the Gemini key was rejected (check GOOGLE_API_KEY)"),
+    ("permission_denied", "the Gemini key is not allowed to use this model"),
+    ("api key", "no Gemini key found (add GOOGLE_API_KEY)"),
+    ("google_api_key", "no Gemini key found (add GOOGLE_API_KEY)"),
+    ("credentials", "no Gemini key found (add GOOGLE_API_KEY)"),
+    ("resource_exhausted", "the free Gemini quota is used up for now"),
+    ("429", "the free Gemini quota is used up for now"),
+    ("not found for api version", "the Gemini model name is not available"),
+    ("is not found", "the Gemini model name is not available"),
+)
+
+
+def _chat_reason(exc: Exception) -> str:
+    text = f"{type(exc).__name__} {exc}".lower()
+    for needle, reason in _CHAT_REASONS:
+        if needle in text:
+            return "The assistant is not available right now: " + reason
+    db = _db_reason(exc)
+    if db != type(exc).__name__:
+        return "The assistant is not available right now: " + db
+    return f"The assistant is not available right now ({type(exc).__name__})."
+
+
 @app.post("/chat", response_model=ChatOut)
 def chat(body: ChatIn, request: Request) -> ChatOut:
     client = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
@@ -116,6 +144,13 @@ def chat(body: ChatIn, request: Request) -> ChatOut:
         raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
     if body.app not in APPS:
         raise HTTPException(400, f"app must be one of {sorted(APPS)}")
-    reply = _bot().ask(body.app, body.session_id, body.message)
+    try:
+        reply = _bot().ask(body.app, body.session_id, body.message)
+    except HTTPException:
+        raise
+    except Exception as exc:  # log the details for the owner, show visitors a short, safe reason
+        log.exception("chat failed")
+        _bot.cache_clear()
+        raise HTTPException(503, _chat_reason(exc)) from None
     return ChatOut(answer=reply.answer, abstained=reply.abstained,
                    sources=[SourceOut(number=s.number, section=s.section, file=s.file) for s in reply.cited_sources])
