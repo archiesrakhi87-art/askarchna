@@ -58,12 +58,12 @@ Smaller automations that each solve one job end to end:
 - Form-to-Slack alerts with conditional routing.
 - Workflow exports are available on request.
 
-## AskArchna: RAG chatbot for SpendZen, UrbanrisePro and this portfolio (in progress)
+## AskArchna: RAG assistant for SpendZen, UrbanrisePro and this portfolio (live)
 
-The assistant you are talking to. A retrieval-augmented chatbot that answers from each app's own help content, cites its sources and remembers the conversation.
+The assistant you are talking to, live since December 2026 as the chat button on this portfolio. A retrieval-augmented chatbot that answers from each app's own help content, cites its sources and remembers the conversation.
 
 - Built with LangChain and LangGraph: the graph rewrites follow-up questions using chat history, retrieves from a vector store filtered to one app, answers only from numbered sources and validates every citation.
-- Vector store: Chroma, or Postgres with pgvector. Embeddings and the LLM are switchable (Gemini free tier by default).
-- Memory: recent turns are checkpointed per session; older exchanges are stored in a vector-store collection and recalled when relevant.
-- Streamlit chat screen, a FastAPI endpoint and a chat widget for websites; offline tests and a retrieval evaluation.
-- A voicebot on the same endpoint is planned next.
+- Vector store: PostgreSQL with pgvector on Supabase, rebuilt automatically when the content changes. The LLM provider switches with one setting and runs on Groq today.
+- Memory: recent turns are checkpointed per session in Postgres; older exchanges are stored in a vector-store collection and recalled when relevant.
+- Deployed as a FastAPI service on Vercel (serverless Python), with health checks, a CORS allow-list and a per-visitor rate limit. GitHub Actions runs the tests and a retrieval evaluation on 32 labelled questions on every push (hit@4 0.94 with the offline baseline embeddings).
+- Next: a voicebot on the same endpoint, and the chat button inside SpendZen and UrbanrisePro.

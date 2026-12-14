@@ -58,6 +58,11 @@
   function toggle(open) { panel.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); if (open) input.focus(); }
   btn.addEventListener("click", function () { toggle(!panel.classList.contains("open")); });
   close.addEventListener("click", function () { toggle(false); });
+  // Any link marked data-askarchna-open (for example "Try it now") opens the chat.
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("[data-askarchna-open]") : null;
+    if (t) { e.preventDefault(); toggle(true); }
+  });
   add(OFFLINE
     ? "Hi, I'm AskArchna. I'm getting set up and will answer questions about Archna's work here soon. Until then, her projects, skills and experience are all on this page, and the Contact section reaches her directly."
     : "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience.", "ab-bot");

@@ -10,7 +10,7 @@
 
 ## Studying now (IIT Patna Generative AI for Professionals program)
 
-LangChain, LangGraph, LlamaIndex, CrewAI, MCP, Pinecone, Chroma, FAISS, voice bots, RAGAS, FastAPI and Docker. She is applying LangChain, LangGraph, Chroma and FastAPI in AskArchna, her RAG chatbot project.
+LangChain, LangGraph, LlamaIndex, CrewAI, MCP, Pinecone, Chroma, FAISS, voice bots, RAGAS, FastAPI and Docker. She has used LangChain, LangGraph, pgvector and FastAPI hands-on to build AskArchna, her live RAG assistant.
 
 ## Experience
 
