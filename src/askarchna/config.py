@@ -62,7 +62,9 @@ def _env(name: str, default: str) -> str:
 class Settings:
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "gemini"))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", ""))
-    embeddings: str = field(default_factory=lambda: _env("EMBEDDINGS", "hashing"))
+    # With a Google key the hosted bot uses Gemini embeddings (free tier); without one, the offline baseline.
+    embeddings: str = field(default_factory=lambda: _env(
+        "EMBEDDINGS", "gemini" if (os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")) else "hashing"))
     embedding_model: str = field(default_factory=lambda: _env("EMBEDDING_MODEL", ""))
     database_url: str = field(default_factory=lambda: _env("DATABASE_URL_UNPOOLED", _env("DATABASE_URL", _env("POSTGRES_URL", _env("PGVECTOR_URL", "")))))
     vector_store: str = field(default_factory=lambda: _env("VECTOR_STORE", ""))

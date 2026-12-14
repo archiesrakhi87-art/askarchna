@@ -131,6 +131,8 @@ def _chat_reason(exc: Exception) -> str:
     for needle, reason in _CHAT_REASONS:
         if needle in text:
             return "The assistant is not available right now: " + reason
+    if isinstance(exc, ModuleNotFoundError) and exc.name:
+        return f"The assistant is not available right now: the server is missing the {exc.name} package."
     db = _db_reason(exc)
     if db != type(exc).__name__:
         return "The assistant is not available right now: " + db
