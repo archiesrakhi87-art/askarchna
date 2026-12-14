@@ -64,6 +64,14 @@ ANSWER_PROMPT = ChatPromptTemplate.from_messages([
 ])
 
 _CITATION = re.compile(r"\[(\d+)\]")
+# Some models (gpt-oss on Groq) cite as 【3】 or 【3†L1-L4】; also [1, 2]. Rewrite these to [n].
+_ALT_CITATION = re.compile(r"【\s*(\d+)[^】]*】")
+_LIST_CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)+)\]")
+
+
+def normalize_citations(answer: str) -> str:
+    answer = _ALT_CITATION.sub(r"[\1]", answer)
+    return _LIST_CITATION.sub(lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")), answer)
 
 
 class ChatState(TypedDict, total=False):
@@ -195,6 +203,7 @@ class AppAssistant:
             "memories": "\n".join(f"- {m}" for m in state["memories"]) or "(none)",
             "history": self._recent(state), "question": state["question"],
         }).strip()
+        answer = normalize_citations(answer)
         return {"answer": answer, "messages": [AIMessage(content=answer)]}
 
     def remember(self, state: ChatState) -> dict:

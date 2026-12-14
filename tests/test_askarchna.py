@@ -106,3 +106,10 @@ def test_api_limits_each_visitor(monkeypatch):
     server._hits.clear()
     assert server._allow("1.2.3.4") and server._allow("1.2.3.4")
     assert not server._allow("1.2.3.4") and server._allow("5.6.7.8")
+
+
+def test_normalize_citations_handles_model_styles():
+    from askarchna.assistant import check_citations, normalize_citations
+    text = normalize_citations("Built SpendZen【3】 and DocQA【1†L2-L5】, see also [2, 4].")
+    assert text == "Built SpendZen[3] and DocQA[1], see also [2][4]."
+    assert check_citations(text, 4) == ([3, 1, 2, 4], [])
