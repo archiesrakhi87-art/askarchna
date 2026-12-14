@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from collections import defaultdict, deque
 from functools import lru_cache
@@ -120,17 +121,30 @@ _CHAT_REASONS = (
     ("google_api_key", "no Gemini key found (add GOOGLE_API_KEY)"),
     ("credentials", "no Gemini key found (add GOOGLE_API_KEY)"),
     ("resource_exhausted", "the free Gemini quota is used up for now"),
-    ("429", "the free Gemini quota is used up for now"),
+    ("quota", "the free Gemini quota is used up for now"),
     ("not found for api version", "the Gemini model name is not available"),
     ("is not found", "the Gemini model name is not available"),
 )
+
+
+def _quota_detail(text: str) -> str:
+    """Which model and limit Google named, if any. These are public names, never keys."""
+    bits = []
+    for label, pat in (("model", r"model[\"']?\s*[:=]\s*[\"']?([\w.\-/]+)"),
+                       ("metric", r"metric[\"']?\s*[:=]\s*[\"']?([\w.\-/]+)"),
+                       ("limit", r"limit[\"']?\s*[:=]\s*[\"']?(\d+)")):
+        m = re.search(pat, text)
+        if m:
+            bits.append(f"{label} {m.group(1)}")
+    return f" ({', '.join(bits)})" if bits else ""
 
 
 def _chat_reason(exc: Exception) -> str:
     text = f"{type(exc).__name__} {exc}".lower()
     for needle, reason in _CHAT_REASONS:
         if needle in text:
-            return "The assistant is not available right now: " + reason
+            extra = _quota_detail(text) if "quota" in reason else ""
+            return "The assistant is not available right now: " + reason + extra
     if isinstance(exc, ModuleNotFoundError) and exc.name:
         return f"The assistant is not available right now: the server is missing the {exc.name} package."
     db = _db_reason(exc)
@@ -146,13 +160,16 @@ def chat(body: ChatIn, request: Request) -> ChatOut:
         raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
     if body.app not in APPS:
         raise HTTPException(400, f"app must be one of {sorted(APPS)}")
+    stage = "while building the index"
     try:
-        reply = _bot().ask(body.app, body.session_id, body.message)
+        bot = _bot()
+        stage = "while answering"
+        reply = bot.ask(body.app, body.session_id, body.message)
     except HTTPException:
         raise
     except Exception as exc:  # log the details for the owner, show visitors a short, safe reason
-        log.exception("chat failed")
+        log.exception("chat failed %s", stage)
         _bot.cache_clear()
-        raise HTTPException(503, _chat_reason(exc)) from None
+        raise HTTPException(503, f"{_chat_reason(exc)} [{stage}]") from None
     return ChatOut(answer=reply.answer, abstained=reply.abstained,
                    sources=[SourceOut(number=s.number, section=s.section, file=s.file) for s in reply.cited_sources])
