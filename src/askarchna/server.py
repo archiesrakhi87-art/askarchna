@@ -71,8 +71,46 @@ def _bot():
     return AppAssistant(settings)
 
 
+def _clean(exc: Exception) -> str:
+    """A short, key-free summary of a provider error for the owner's health check."""
+    text = re.sub(r"AIza[\w\-]{10,}", "[key]", f"{type(exc).__name__}: {exc}")
+    text = re.sub(r"https?://\S+", "[link]", text)
+    return " ".join(text.split())[:300]
+
+
+_llm_check: dict = {"at": -1e9, "result": {}}
+
+
+def _check_llm() -> dict:
+    """Owner check: one tiny embedding and one tiny answer. Cached a minute so it can't drain the quota."""
+    if time.monotonic() - _llm_check["at"] < 60:
+        return _llm_check["result"]
+    _llm_check["at"] = time.monotonic()
+    _llm_check["result"] = result = _run_llm_check()
+    return result
+
+
+def _run_llm_check() -> dict:
+    from .config import Settings
+    from .embeddings import get_embeddings
+    from .llm import get_llm
+
+    settings, out = Settings(), {}
+    out["embeddings"] = settings.embeddings
+    try:
+        out["embed_ok"] = len(get_embeddings(settings).embed_query("hello")) > 0
+    except Exception as exc:
+        out["embed_ok"], out["embed_error"] = False, _clean(exc)
+    try:
+        get_llm(settings).invoke("Reply with the word ok.")
+        out["llm_ok"] = True
+    except Exception as exc:
+        out["llm_ok"], out["llm_error"] = False, _clean(exc)
+    return out
+
+
 @app.get("/health")
-def health(db: bool = False) -> dict:
+def health(db: bool = False, llm: bool = False) -> dict:
     """Liveness check. ``?db=1`` also touches the database, which the daily cron uses so a free
     Supabase project counts as active and isn't paused."""
     out = {"ok": True, "apps": sorted(APPS)}
@@ -89,6 +127,8 @@ def health(db: bool = False) -> dict:
             except Exception as exc:  # report the kind of failure, never the address or password
                 out["db"] = False
                 out["db_error"] = _db_reason(exc)
+    if llm:
+        out.update(_check_llm())
     return out
 
 
