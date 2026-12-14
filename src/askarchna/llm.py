@@ -8,7 +8,7 @@ from .config import Settings
 
 DEFAULT_MODELS = {
     "gemini": "gemini-3.8-flash",
-    "groq": "llama-3.3-70b-versatile",
+    "groq": "openai/gpt-oss-120b",
     "openai": "gpt-4o-mini",
     "anthropic": "claude-haiku-4-5",
     "ollama": "llama3.2",

@@ -96,7 +96,7 @@ def _run_llm_check() -> dict:
     from .llm import get_llm
 
     settings, out = Settings(), {}
-    out["embeddings"] = settings.embeddings
+    out["provider"], out["embeddings"] = settings.llm_provider, settings.embeddings
     try:
         out["embed_ok"] = len(get_embeddings(settings).embed_query("hello")) > 0
     except Exception as exc:
@@ -157,12 +157,15 @@ _CHAT_REASONS = (
     ("api key not valid", "the Gemini key was rejected (check GOOGLE_API_KEY)"),
     ("api_key_invalid", "the Gemini key was rejected (check GOOGLE_API_KEY)"),
     ("permission_denied", "the Gemini key is not allowed to use this model"),
-    ("api key", "no Gemini key found (add GOOGLE_API_KEY)"),
-    ("google_api_key", "no Gemini key found (add GOOGLE_API_KEY)"),
-    ("credentials", "no Gemini key found (add GOOGLE_API_KEY)"),
+    ("invalid api key", "the AI key was rejected (check GROQ_API_KEY or GOOGLE_API_KEY)"),
+    ("api key", "no AI key found (add GROQ_API_KEY or GOOGLE_API_KEY)"),
+    ("google_api_key", "no AI key found (add GROQ_API_KEY or GOOGLE_API_KEY)"),
+    ("credentials", "no AI key found (add GROQ_API_KEY or GOOGLE_API_KEY)"),
+    ("rate limit", "the free AI quota is used up for now"),
+    ("connection error", "the AI service could not be reached"),
     ("credits are depleted", "the Gemini key's Google project has no prepaid credits left (use a free-tier key)"),
-    ("resource_exhausted", "the free Gemini quota is used up for now"),
-    ("quota", "the free Gemini quota is used up for now"),
+    ("resource_exhausted", "the free AI quota is used up for now"),
+    ("quota", "the free AI quota is used up for now"),
     ("not found for api version", "the Gemini model name is not available"),
     ("is not found", "the Gemini model name is not available"),
 )

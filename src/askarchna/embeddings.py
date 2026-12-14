@@ -7,6 +7,7 @@ real vector store. It only matches words, not meaning; use ``gemini`` or ``huggi
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 import numpy as np
@@ -22,18 +23,13 @@ _STOP = frozenset(
 
 
 class HashingEmbeddings(Embeddings):
-    def __init__(self, n_features: int = 2**13):  # pgvector stores at most 16,000 dimensions
-        from sklearn.feature_extraction.text import HashingVectorizer
+    """Words and word pairs hashed into ``n_features`` slots, counted (log-damped), then L2-normalised.
 
-        self._vec = HashingVectorizer(
-            n_features=n_features,
-            ngram_range=(1, 2),
-            alternate_sign=False,
-            norm="l2",
-            tokenizer=self._tokens,
-            token_pattern=None,
-            lowercase=False,
-        )
+    Pure numpy (no scikit-learn), so the hosted install stays small.
+    """
+
+    def __init__(self, n_features: int = 2**13):  # pgvector stores at most 16,000 dimensions
+        self.n_features = n_features
 
     @staticmethod
     def _tokens(text: str) -> list[str]:
@@ -41,15 +37,25 @@ class HashingEmbeddings(Embeddings):
         # crude plural folding so "subscriptions" matches "subscription"
         return [w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w for w in words]
 
-    def _embed(self, texts: list[str]) -> list[list[float]]:
-        matrix = self._vec.transform(texts).toarray().astype(np.float32)
-        return matrix.tolist()
+    def _slot(self, term: str) -> int:
+        digest = hashlib.blake2b(term.encode("utf-8"), digest_size=8).digest()
+        return int.from_bytes(digest, "little") % self.n_features
+
+    def _vector(self, text: str) -> list[float]:
+        words = self._tokens(text)
+        terms = words + [f"{a} {b}" for a, b in zip(words, words[1:])]
+        vec = np.zeros(self.n_features, dtype=np.float32)
+        for term in terms:
+            vec[self._slot(term)] += 1.0
+        vec = np.log1p(vec)  # damp repeated words
+        norm = float(np.linalg.norm(vec))
+        return (vec / norm if norm else vec).tolist()
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return self._embed(texts)
+        return [self._vector(t) for t in texts]
 
     def embed_query(self, text: str) -> list[float]:
-        return self._embed([text])[0]
+        return self._vector(text)
 
 
 def get_embeddings(settings: Settings | None = None) -> Embeddings:

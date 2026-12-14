@@ -67,7 +67,7 @@ def build_index(settings: Settings | None = None, apps: list[str] | None = None)
 
 def knowledge_fingerprint(settings: Settings) -> str:
     """Changes whenever a knowledge page, the embedder or the chunking changes."""
-    h = hashlib.sha256(f"{settings.embeddings}|{settings.embedding_model}|{settings.chunk_size}|"
+    h = hashlib.sha256(f"{settings.embeddings}:v2|{settings.embedding_model}|{settings.chunk_size}|"
                        f"{settings.chunk_overlap}".encode())
     for path in sorted(settings.knowledge_dir.glob("*/*.md")):
         h.update(str(path.relative_to(settings.knowledge_dir)).encode())
