@@ -77,8 +77,36 @@ def health(db: bool = False) -> dict:
         from .db import ping
 
         settings = Settings()
-        out["db"] = ping(settings.database_url) if settings.database_url else "not configured"
+        if not settings.database_url:
+            out["db"] = "not configured"
+        else:
+            try:
+                out["db"] = ping(settings.database_url)
+            except Exception as exc:  # report the kind of failure, never the address or password
+                out["db"] = False
+                out["db_error"] = _db_reason(exc)
     return out
+
+
+_DB_REASONS = (
+    ("password authentication failed", "wrong database password"),
+    ("tenant or user not found", "wrong user name for the Supabase pooler"),
+    ("could not translate host name", "database host not found"),
+    ("name or service not known", "database host not found"),
+    ("network is unreachable", "network unreachable (use the Session pooler address, not the direct one)"),
+    ("timeout", "database connection timed out"),
+    ("must start with postgresql", "DATABASE_URL must start with postgresql://"),
+    ("invalid dsn", "DATABASE_URL is not a valid address"),
+    ("invalid uri", "DATABASE_URL is not a valid address"),
+)
+
+
+def _db_reason(exc: Exception) -> str:
+    text = str(exc).lower()
+    for needle, reason in _DB_REASONS:
+        if needle in text:
+            return reason
+    return type(exc).__name__
 
 
 @app.post("/chat", response_model=ChatOut)
