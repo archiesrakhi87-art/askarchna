@@ -160,6 +160,7 @@ _CHAT_REASONS = (
     ("api key", "no Gemini key found (add GOOGLE_API_KEY)"),
     ("google_api_key", "no Gemini key found (add GOOGLE_API_KEY)"),
     ("credentials", "no Gemini key found (add GOOGLE_API_KEY)"),
+    ("credits are depleted", "the Gemini key's Google project has no prepaid credits left (use a free-tier key)"),
     ("resource_exhausted", "the free Gemini quota is used up for now"),
     ("quota", "the free Gemini quota is used up for now"),
     ("not found for api version", "the Gemini model name is not available"),
