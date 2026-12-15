@@ -74,7 +74,7 @@
   var mic = el("button", "ab-mic", "Speak"); mic.type = "button"; mic.setAttribute("aria-label", "Ask by voice");
   if (VOICE) form.appendChild(mic);
   var note = el("div", "ab-note", VOICE
-    ? "AI answers come only from this site's content, with sources. Spoken questions are turned into text by Whisper on Groq."
+    ? "AI answers come only from this site's content, with sources. Spoken questions are turned into text by your browser, or by Whisper on Groq where the browser can't."
     : "AI answers come only from this site's content, with sources.");
   panel.appendChild(head); panel.appendChild(log); panel.appendChild(form); panel.appendChild(note);
   document.body.appendChild(panel); document.body.appendChild(btn);
