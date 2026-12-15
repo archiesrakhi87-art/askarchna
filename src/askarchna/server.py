@@ -124,11 +124,21 @@ def _run_llm_check() -> dict:
 
 
 @app.get("/health")
-def health(request: Request, db: bool = False, llm: bool = False, voice: bool = False) -> dict:
+def health(request: Request, db: bool = False, llm: bool = False, voice: bool = False, warm: bool = False) -> dict:
     """Liveness check. ``?db=1`` also touches the database, which the daily cron uses so a free
     Supabase project counts as active and isn't paused. ``?voice=1`` checks the voicebot's
     speech-to-text and text-to-speech with a built-in recording (rate-limited like a question)."""
     out = {"ok": True, "apps": sorted(APPS)}
+    if warm:
+        # The widget calls this when the chat opens, so a cold start happens while the visitor is still
+        # reading or typing instead of after their first question.
+        started = time.monotonic()
+        try:
+            _bot()
+            out["warm_ms"] = round((time.monotonic() - started) * 1000)
+        except Exception:  # noqa: BLE001 - the first question reports the real reason
+            _bot.cache_clear()
+            out["warm"] = False
     from . import tts
     out["voice"] = "deepgram" if tts.enabled() else "browser"
     if db:
@@ -249,13 +259,13 @@ def _client(request: Request) -> str:
     return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
 
 
-def _answer(app_key: str, session_id: str, message: str) -> ChatOut:
+def _answer(app_key: str, session_id: str, message: str, spoken: bool = False) -> ChatOut:
     """The one RAG path that both the chat box and the voicebot use."""
     stage = "while building the index"
     try:
         bot = _bot()
         stage = "while answering"
-        reply = bot.ask(app_key, session_id, message)
+        reply = bot.ask(app_key, session_id, message, spoken=spoken)
     except Exception as exc:  # log the details for the owner, show visitors a short, safe reason
         log.exception("chat failed %s", stage)
         _bot.cache_clear()
@@ -300,7 +310,7 @@ def chat(body: ChatIn, request: Request) -> ChatOut:
         raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
     if body.app not in APPS:
         raise HTTPException(400, f"app must be one of {sorted(APPS)}")
-    reply = _answer(body.app, body.session_id, body.message)
+    reply = _answer(body.app, body.session_id, body.message, spoken=body.speak)
     return _spoken(reply) if body.speak else reply
 
 
@@ -349,7 +359,7 @@ async def voice(request: Request,
     if not transcript:
         raise HTTPException(422, "I couldn't hear a question in that recording. Please try again.")
     listen_ms = round((time.monotonic() - started) * 1000)
-    reply = await run_in_threadpool(_answer, app_key, session_id, transcript)
+    reply = await run_in_threadpool(_answer, app_key, session_id, transcript, True)
     log.info("voice: answered after %d ms", (time.monotonic() - started) * 1000)
     reply = _spoken(reply)
     reply.timings = {"listen": listen_ms, **(reply.timings or {})}

@@ -8,6 +8,7 @@ real vector store. It only matches words, not meaning; use ``gemini`` or ``huggi
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 
 import numpy as np
@@ -58,11 +59,75 @@ class HashingEmbeddings(Embeddings):
         return self._vector(text)
 
 
+class WordLlamaEmbeddings(Embeddings):
+    """Meaning-aware token embeddings from WordLlama, whose small model ships inside the pip package.
+
+    No key, no download and no network call: about 0.15 s to load and a few milliseconds per question.
+    """
+
+    def __init__(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        import wordllama
+        from wordllama import WordLlama
+
+        # WordLlama looks for its bundled files under the wrong folder name, so point its cache at a
+        # copy laid out the way it expects; downloads stay off so it never reaches the network.
+        pkg = Path(wordllama.__file__).parent
+        cache = Path(tempfile.gettempdir()) / "askarchna-wordllama"
+        for sub, name in (("tokenizers", "l2_supercat_tokenizer_config.json"), ("weights", "l2_supercat_256.safetensors")):
+            dest = cache / sub / name
+            if not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(pkg / sub / name, dest)
+        self._model = WordLlama.load(cache_dir=cache, disable_download=True)
+
+    def _embed(self, texts: list[str]) -> list[list[float]]:
+        return self._model.embed(texts, norm=True).astype(float).tolist()
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._embed(texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed([text])[0]
+
+
+class HybridEmbeddings(Embeddings):
+    """Exact-word matching and WordLlama meaning in one vector.
+
+    Both halves are unit length, so the cosine of two hybrid vectors is a weighted sum of the word score
+    and the meaning score: names and product terms still match exactly, and paraphrases match too.
+    """
+
+    def __init__(self, meaning_weight: float = 0.7):
+        import math
+
+        self._words = HashingEmbeddings()
+        self._meaning = WordLlamaEmbeddings()
+        self._a = math.sqrt(1 - meaning_weight)
+        self._b = math.sqrt(meaning_weight)
+
+    def _join(self, words: list[list[float]], meaning: list[list[float]]) -> list[list[float]]:
+        return [[self._a * x for x in w] + [self._b * y for y in m] for w, m in zip(words, meaning)]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._join(self._words.embed_documents(texts), self._meaning.embed_documents(texts))
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._join([self._words.embed_query(text)], [self._meaning.embed_query(text)])[0]
+
+
 def get_embeddings(settings: Settings | None = None) -> Embeddings:
     settings = settings or Settings()
     kind = settings.embeddings
     if kind == "hashing":
         return HashingEmbeddings()
+    if kind == "hybrid":
+        return HybridEmbeddings(float(os.environ.get("HYBRID_MEANING_WEIGHT", "0.7")))
+    if kind == "wordllama":
+        return WordLlamaEmbeddings()
     if kind == "gemini":
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
@@ -78,4 +143,4 @@ def get_embeddings(settings: Settings | None = None) -> Embeddings:
         from langchain_openai import OpenAIEmbeddings
 
         return OpenAIEmbeddings(model=settings.embedding_model or "text-embedding-3-small")
-    raise ValueError(f"Unknown EMBEDDINGS={kind!r}. Use hashing, gemini, huggingface or openai.")
+    raise ValueError(f"Unknown EMBEDDINGS={kind!r}. Use hashing, hybrid, wordllama, gemini, huggingface or openai.")

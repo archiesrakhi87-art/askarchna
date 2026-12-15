@@ -22,6 +22,7 @@ dependencies = [
     "groq>=0.11",  # Whisper speech-to-text for the voicebot
     "fastapi>=0.110",
     "numpy>=1.26",
+    "wordllama>=0.4",  # small meaning-aware embeddings bundled in the package: no key, no download
     "python-dotenv>=1.0",
 ]
 

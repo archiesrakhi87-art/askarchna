@@ -30,8 +30,15 @@
   var PAUSE_MS = Math.round(1000 * (parseFloat(script && script.dataset.voicePause) || 1.5));
   var QUIET_MS = 10000;  // end the call if nothing is said for this long
   var VOICE_TIMEOUT = 45;  // seconds to wait for a spoken answer
-  // Wake the server while the visitor reads the page, so the first question doesn't wait for a cold start.
-  if (!OFFLINE && window.fetch) { fetch(API + "/health").catch(function () {}); }
+  // Wake the server and load the bot while the visitor reads the page, so the first question doesn't wait
+  // for a cold start. Opening the chat wakes it again if the page has been open a while.
+  var warmedAt = 0;
+  function warm() {
+    if (OFFLINE || !window.fetch || Date.now() - warmedAt < 240000) return;
+    warmedAt = Date.now();
+    fetch(API + "/health?warm=1").catch(function () {});
+  }
+  warm();
 
   var KEY = "askarchna-session-" + APP;
   var session = null;
@@ -80,7 +87,7 @@
   document.body.appendChild(panel); document.body.appendChild(btn);
 
   function add(text, who) { var m = el("div", "ab-msg " + who, text); log.appendChild(m); log.scrollTop = log.scrollHeight; return m; }
-  function toggle(open) { panel.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); if (open) input.focus(); }
+  function toggle(open) { panel.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); if (open) { input.focus(); warm(); } }
   btn.addEventListener("click", function () { toggle(!panel.classList.contains("open")); });
   var stopVoice = function () {};
   close.addEventListener("click", function () { toggle(false); stopVoice(); });
@@ -92,7 +99,7 @@
   add(OFFLINE
     ? "Hi, I'm AskArchna. I'm getting set up and will answer questions about Archna's work here soon. Until then, her projects, skills and experience are all on this page, and the Contact section reaches her directly."
     : VOICE
-      ? "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience. Type, or tap Speak and just talk: I'll answer out loud and keep listening until you tap End call."
+      ? "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience. Type, or tap Speak and just talk: I'll answer out loud and keep listening until you tap End call. Talk over me any time to interrupt."
       : "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience.", "ab-bot");
 
   form.addEventListener("submit", function (e) {
@@ -127,7 +134,8 @@
   var callOn = false, phase = "idle", stream = null, ctx = null, analyser = null, meter = null;
   var rec = null, srBroken = !SR, heard = "", interim = "", recorder = null, chunks = [];
   var mine = null, liveText = null, level = null, turnStart = 0, lastSound = 0, lastWords = 0, firstSound = 0, spoke = false, noise = 0.01;
-  var speaking = false;
+  var speaking = false, barge = null, loudSince = 0;
+  var BARGE_MS = 350;  // talking over the answer for this long stops it and listens
   var player = window.Audio ? new Audio() : null;
   var SILENCE = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 
@@ -145,14 +153,30 @@
     return "";
   }
 
+  // While the answer plays, keep an ear on the microphone: if the caller talks over it, stop and listen.
+  // The browser's echo cancellation keeps the bot's own voice out, and the bar is set well above the room.
+  function watchForInterruptions() {
+    clearInterval(barge); loudSince = 0;
+    if (!analyser) return;
+    barge = setInterval(function () {
+      if (phase !== "speaking" || !callOn) { clearInterval(barge); return; }
+      var v = loudness(), now = Date.now();
+      if (v > Math.max(0.035, noise * 4)) {
+        if (!loudSince) loudSince = now;
+        if (now - loudSince >= BARGE_MS) { clearInterval(barge); stopSpeaking(); listen(); }
+      } else { loudSince = 0; }
+    }, 50);
+  }
+
   function stopSpeaking() {
+    clearInterval(barge);
     if (CAN_SPEAK && speaking) { window.speechSynthesis.cancel(); }
     if (player && speaking) { player.onended = player.onerror = null; try { player.pause(); } catch (e) { /* ignore */ } }
     speaking = false;
   }
 
   // After the answer has been spoken, listen for the next question while the call is on.
-  function afterSpeaking() { speaking = false; if (callOn && phase === "speaking") listen(); }
+  function afterSpeaking() { clearInterval(barge); speaking = false; if (callOn && phase === "speaking") listen(); }
 
   function playAnswer(data) {
     phase = "speaking";
@@ -160,6 +184,7 @@
       : data.audio ? "data:" + (data.audio_type || "audio/mpeg") + ";base64," + data.audio : "";
     if (!player || !src) { speak(data.answer); return; }
     speaking = true;
+    watchForInterruptions();
     player.onended = afterSpeaking;
     // If the voice link fails, the browser reads the answer instead.
     player.onerror = function () { player.onerror = null; speak(data.answer); };
@@ -179,6 +204,7 @@
     for (var j = 0; j < voices.length && !voice; j++) { if ((voices[j].lang || "").indexOf(VOICE_LANG.split("-")[0]) === 0) voice = voices[j]; }
     window.speechSynthesis.cancel();
     speaking = true;
+    if (callOn) watchForInterruptions();
     parts.forEach(function (part, n) {
       var u = new SpeechSynthesisUtterance(part.trim());
       u.lang = voice ? voice.lang : VOICE_LANG; if (voice) u.voice = voice;

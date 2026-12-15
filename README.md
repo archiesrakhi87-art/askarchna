@@ -25,7 +25,7 @@ question ─► LangGraph:  condense follow-up ─► retrieve ─► generate (
 |---|---|---|
 | Knowledge base | `knowledge/` | Written from each app's source code: features, plans and prices, privacy, roles, booking and KYC flows, and UrbanrisePro's demo providers (fictional seed data) |
 | Ingestion | `src/askarchna/ingest.py` | LangChain `MarkdownHeaderTextSplitter` + `RecursiveCharacterTextSplitter`; each chunk keeps its app, file and heading trail; stable ids; full rebuild so edits never leave stale chunks |
-| Embeddings | `src/askarchna/embeddings.py` | Gemini (free tier), any Hugging Face model, or an offline hashing baseline for tests and CI |
+| Embeddings | `src/askarchna/embeddings.py` | Hybrid by default (word matching plus WordLlama's small meaning model, bundled in the pip package, so no key or download), or Gemini (free tier), any Hugging Face model, or the word-matching baseline |
 | Vector store | `src/askarchna/vectorstore.py` | Chroma on disk, or Postgres + pgvector (e.g. a free Supabase project) for hosting |
 | RAG graph | `src/askarchna/assistant.py` | LangGraph `StateGraph`: condense the follow-up with chat history, retrieve with a metadata filter per app, answer only from numbered sources, validate every citation, abstain with a fixed sentence when the answer isn't there |
 | Memory | `src/askarchna/assistant.py` | Short-term: messages per session, persisted by a LangGraph SQLite checkpointer. Long-term: each finished exchange is embedded into a separate vector-store collection, scoped to the session, and recalled by similarity once it has left the recent window |
@@ -55,11 +55,12 @@ No key yet? `LLM_PROVIDER=fake EMBEDDINGS=hashing` runs the whole pipeline offli
 
 ## Results
 
-Retrieval with the offline hashing baseline (word matching only, no neural model), `python eval/run_retrieval_eval.py`:
+Retrieval on the 32 labelled questions, `python eval/run_retrieval_eval.py` (CI runs both offline rows on every push):
 
 | Embeddings | hit@1 | hit@4 | MRR |
 |---|---|---|---|
-| hashing (offline baseline) | 0.69 | 0.94 | 0.78 |
+| hashing (word matching only, the old default) | 0.69 | 0.94 | 0.78 |
+| hybrid: word matching plus WordLlama meaning, 0.7 weight on meaning (the default now) | 0.75 | 0.97 | 0.84 |
 | gemini-embedding-001 | not measured yet | | |
 
 ## Deploy the API for free (Vercel + Supabase)
@@ -68,7 +69,7 @@ The API runs as one Python function on Vercel's free Hobby plan (`main.py` expos
 
 1. Create a free Supabase project. In Connect, copy the **Session pooler** connection string.
 2. Import this repo in Vercel (framework preset: Other).
-3. Add environment variables in Vercel: optionally `DEEPGRAM_API_KEY` for the voicebot's voice, then `GROQ_API_KEY` (free at console.groq.com) or `GOOGLE_API_KEY` (Google AI Studio), `DATABASE_URL` (the Supabase string) and `ALLOWED_ORIGINS` (the sites that embed the widget). `vercel.json` runs the function in Tokyo (`hnd1`), next to the database; change `regions` if your database lives elsewhere. To share an existing app's database, also set `DATABASE_SCHEMA=askarchna` so every AskArchna table lives in its own schema. With only a Groq key, the bot answers with Groq and searches with the offline hashing embeddings; with a Gemini key it uses Gemini for both. Neon from the Vercel Marketplace works too: its `DATABASE_URL_UNPOOLED` is used when present.
+3. Add environment variables in Vercel: optionally `DEEPGRAM_API_KEY` for the voicebot's voice, then `GROQ_API_KEY` (free at console.groq.com) or `GOOGLE_API_KEY` (Google AI Studio), `DATABASE_URL` (the Supabase string) and `ALLOWED_ORIGINS` (the sites that embed the widget). `vercel.json` runs the function in Tokyo (`hnd1`), next to the database; change `regions` if your database lives elsewhere. To share an existing app's database, also set `DATABASE_SCHEMA=askarchna` so every AskArchna table lives in its own schema. With only a Groq key, the bot answers with Groq and searches with the hybrid embeddings (no key needed); with a Gemini key it uses Gemini for both. Neon from the Vercel Marketplace works too: its `DATABASE_URL_UNPOOLED` is used when present.
 4. Deploy. The first request builds the index into Postgres once (an advisory lock stops parallel builds); later requests reuse it until the knowledge files change.
 
 `vercel.json` runs a daily cron on `/health?db=1`, which touches the database so a quiet Supabase project isn't paused. Each visitor gets 20 questions per 10 minutes (`RATE_LIMIT_PER_10_MIN`). Hosted dependencies install to about 260 MB, under Vercel's 500 MB Python limit; Chroma, SQLite history and the offline embeddings are in the `local` extra.

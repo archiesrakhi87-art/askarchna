@@ -128,8 +128,8 @@ def _voice_client(monkeypatch, transcript="What is AskArchna built with?"):
         return transcript
 
     class FakeBot:
-        def ask(self, app, session_id, message):
-            seen.update(app=app, session_id=session_id, message=message)
+        def ask(self, app, session_id, message, spoken=False):
+            seen.update(app=app, session_id=session_id, message=message, spoken=spoken)
             src = Source(1, "Projects", "AskArchna", "portfolio/projects.md", "built with LangChain")
             return Reply(answer="LangChain and LangGraph [1].", standalone_question=message, sources=[src], cited=[1])
 
@@ -261,3 +261,42 @@ def test_groq_gpt_oss_thinks_briefly_unless_told_otherwise(monkeypatch):
     assert get_llm(Settings()).reasoning_effort == "low"
     monkeypatch.setenv("LLM_REASONING_EFFORT", "medium")
     assert get_llm(Settings()).reasoning_effort == "medium"
+
+
+def test_spoken_questions_ask_for_short_phone_style_answers(monkeypatch):
+    client, seen = _voice_client(monkeypatch)
+    client.post("/chat", json={"app": "portfolio", "session_id": "abcd1234", "message": "hi"})
+    assert seen["spoken"] is False
+    client.post("/chat", json={"app": "portfolio", "session_id": "abcd1234", "message": "hi", "speak": True})
+    assert seen["spoken"] is True
+
+
+def test_answers_use_plain_punctuation():
+    from askarchna.assistant import plain_punctuation
+
+    assert plain_punctuation("production\u2011ready systems\u2014including RAG") == "production-ready systems, including RAG"
+    assert plain_punctuation("Plans cost \u20b999\u2013\u20b9199, 2\u20133 users") == "Plans cost \u20b999 to \u20b9199, 2 to 3 users"
+
+
+def test_answer_prompt_keeps_claims_as_strong_as_the_sources():
+    from askarchna.assistant import ANSWER_SYSTEM, SPOKEN_STYLE, TEXT_STYLE
+
+    assert "never become" in ANSWER_SYSTEM and "{style}" in ANSWER_SYSTEM
+    assert "under 40 words" in SPOKEN_STYLE and "60 words" in TEXT_STYLE
+
+
+def test_hybrid_embeddings_score_words_and_meaning_together():
+    import numpy as np
+    from askarchna.embeddings import HybridEmbeddings
+
+    emb = HybridEmbeddings(0.7)
+    q, near, far = (np.array(v) for v in emb.embed_documents(
+        ["How do I book a plumber?", "Book a plumber or electrician", "Export your data to CSV"]))
+    assert abs(np.linalg.norm(q) - 1) < 1e-3
+    assert q @ near > q @ far
+
+
+def test_warm_health_check_builds_the_bot_once(monkeypatch):
+    client, _ = _voice_client(monkeypatch)
+    out = client.get("/health?warm=1").json()
+    assert out["ok"] is True and "warm_ms" in out

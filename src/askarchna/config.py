@@ -70,7 +70,14 @@ def _default_provider() -> str:
 
 def _default_embeddings() -> str:
     provider = _env("LLM_PROVIDER", _default_provider())
-    return "gemini" if provider == "gemini" and _has("GOOGLE_API_KEY", "GEMINI_API_KEY") else "hashing"
+    if provider == "gemini" and _has("GOOGLE_API_KEY", "GEMINI_API_KEY"):
+        return "gemini"
+    # Word matching plus WordLlama meaning: no key, no network, and better than word matching alone.
+    try:
+        import wordllama  # noqa: F401
+    except ImportError:
+        return "hashing"
+    return "hybrid"
 
 
 @dataclass
@@ -78,7 +85,7 @@ class Settings:
     # A Groq key wins when present, then Gemini. LLM_PROVIDER overrides both.
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", _default_provider()))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", ""))
-    # Gemini embeddings when the bot runs on Gemini; otherwise the offline word-matching baseline.
+    # Gemini embeddings when the bot runs on Gemini; otherwise hybrid (word matching plus WordLlama meaning).
     embeddings: str = field(default_factory=lambda: _env("EMBEDDINGS", _default_embeddings()))
     embedding_model: str = field(default_factory=lambda: _env("EMBEDDING_MODEL", ""))
     database_url: str = field(default_factory=lambda: _env("DATABASE_URL_UNPOOLED", _env("DATABASE_URL", _env("POSTGRES_URL", _env("PGVECTOR_URL", "")))))
