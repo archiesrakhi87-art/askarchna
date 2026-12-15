@@ -327,3 +327,39 @@ async def voice(request: Request,
     log.info("voice: done after %d ms (spoken audio: %s)", (time.monotonic() - started) * 1000, bool(audio))
     return VoiceOut(transcript=transcript, audio=audio, audio_type="audio/mpeg" if audio else None,
                     **reply.model_dump())
+
+_VOICE_TEST_PAGE = """<!doctype html><meta charset="utf-8"><title>AskArchna voice test</title>
+<body style="font:15px system-ui;margin:24px">
+<p>Sends a built-in spoken question to <code>POST /voice</code> from this same site and shows what comes back.</p>
+<button id="go">Run voice test</button><pre id="out"></pre>
+<script>
+document.getElementById("go").onclick = async function () {
+  var out = document.getElementById("out"), t0 = performance.now();
+  out.textContent = "Sending...";
+  try {
+    var audio = await (await fetch("/voice-sample")).blob();
+    var r = await fetch("/voice?app=portfolio&session_id=voicetest1&lang=en",
+      {method: "POST", headers: {"Content-Type": "audio/webm"}, body: audio});
+    var body = await r.json();
+    if (body.audio) body.audio = body.audio.length + " base64 characters";
+    out.textContent = "HTTP " + r.status + " after " + Math.round(performance.now() - t0) + " ms\n" + JSON.stringify(body, null, 2);
+  } catch (e) { out.textContent = "Failed after " + Math.round(performance.now() - t0) + " ms: " + e; }
+};
+</script>"""
+
+
+@app.get("/voice-test", include_in_schema=False)
+def voice_test_page():
+    """A same-site page for checking the live /voice upload path end to end."""
+    from fastapi.responses import HTMLResponse
+
+    return HTMLResponse(_VOICE_TEST_PAGE)
+
+
+@app.get("/voice-sample", include_in_schema=False)
+def voice_sample():
+    from fastapi.responses import Response
+
+    from .voice_check import SAMPLE, SAMPLE_TYPE
+
+    return Response(SAMPLE, media_type=SAMPLE_TYPE)
