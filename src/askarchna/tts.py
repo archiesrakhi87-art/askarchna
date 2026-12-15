@@ -30,7 +30,7 @@ def speakable(answer: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def synthesize(text: str, timeout: float = 15.0) -> bytes:
+def synthesize(text: str, timeout: float = 10.0) -> bytes:
     """Return MP3 audio for the text. Raises when there is no key, the text is too long, or Deepgram fails."""
     key = os.environ.get("DEEPGRAM_API_KEY", "").strip()
     if not key:

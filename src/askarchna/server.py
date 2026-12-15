@@ -21,6 +21,11 @@ from pydantic import BaseModel, Field
 from .config import APPS
 
 log = logging.getLogger("askarchna")
+if not log.handlers:  # show the voice stage timings in the Vercel logs
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
 
 app = FastAPI(title="AskArchna", version="0.1.0")
 origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
@@ -112,9 +117,10 @@ def _run_llm_check() -> dict:
 
 
 @app.get("/health")
-def health(db: bool = False, llm: bool = False) -> dict:
+def health(request: Request, db: bool = False, llm: bool = False, voice: bool = False) -> dict:
     """Liveness check. ``?db=1`` also touches the database, which the daily cron uses so a free
-    Supabase project counts as active and isn't paused."""
+    Supabase project counts as active and isn't paused. ``?voice=1`` checks the voicebot's
+    speech-to-text and text-to-speech with a built-in recording (rate-limited like a question)."""
     out = {"ok": True, "apps": sorted(APPS)}
     from . import tts
     out["voice"] = "deepgram" if tts.enabled() else "browser"
@@ -133,6 +139,36 @@ def health(db: bool = False, llm: bool = False) -> dict:
                 out["db_error"] = _db_reason(exc)
     if llm:
         out.update(_check_llm())
+    if voice:
+        if not _allow(_client(request)):
+            raise HTTPException(429, "Too many checks in a short time. Please try again in a few minutes.")
+        out.update(_check_voice())
+    return out
+
+
+def _check_voice() -> dict:
+    """Time each outside call the voicebot makes, and report a short reason when one fails."""
+    from . import stt, tts
+    from .voice_check import SAMPLE, SAMPLE_TYPE
+
+    out: dict = {}
+    start = time.monotonic()
+    try:
+        out["stt_text"] = stt.transcribe(SAMPLE, SAMPLE_TYPE, "en")
+        out["stt_ok"] = True
+    except Exception as exc:
+        out["stt_ok"] = False
+        out["stt_error"] = _chat_reason(exc)
+    out["stt_ms"] = round((time.monotonic() - start) * 1000)
+    if tts.enabled():
+        start = time.monotonic()
+        try:
+            out["tts_bytes"] = len(tts.synthesize("Hello, this is AskArchna."))
+            out["tts_ok"] = True
+        except Exception as exc:
+            out["tts_ok"] = False
+            out["tts_error"] = _clean(exc)
+        out["tts_ms"] = round((time.monotonic() - start) * 1000)
     return out
 
 
@@ -268,15 +304,19 @@ async def voice(request: Request,
         raise HTTPException(400, "The recording was empty.")
     if len(audio) > VOICE_MAX_BYTES:
         raise HTTPException(413, "That recording is too long. Please ask in under 30 seconds.")
+    started = time.monotonic()
+    log.info("voice: %d bytes of %s", len(audio), content_type)
     try:
         transcript = await run_in_threadpool(stt.transcribe, audio, content_type, lang)
     except Exception as exc:
         log.exception("transcription failed")
         raise HTTPException(503, f"{_chat_reason(exc)} [while listening]") from None
     transcript = transcript[:1000]
+    log.info("voice: heard %d characters after %d ms", len(transcript), (time.monotonic() - started) * 1000)
     if not transcript:
         raise HTTPException(422, "I couldn't hear a question in that recording. Please try again.")
     reply = await run_in_threadpool(_answer, app_key, session_id, transcript)
+    log.info("voice: answered after %d ms", (time.monotonic() - started) * 1000)
     audio = None
     if tts.enabled():
         try:
@@ -284,5 +324,6 @@ async def voice(request: Request,
             audio = base64.b64encode(mp3).decode()
         except Exception as exc:  # the browser voice takes over; the answer itself is unaffected
             log.warning("text-to-speech failed, browser voice will be used: %s", _clean(exc))
+    log.info("voice: done after %d ms (spoken audio: %s)", (time.monotonic() - started) * 1000, bool(audio))
     return VoiceOut(transcript=transcript, audio=audio, audio_type="audio/mpeg" if audio else None,
                     **reply.model_dump())

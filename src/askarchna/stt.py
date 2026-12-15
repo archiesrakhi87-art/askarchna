@@ -47,7 +47,8 @@ def transcribe(audio: bytes, content_type: str, language: str | None = None) -> 
         raise ValueError(f"unsupported audio type {content_type!r}")
     from groq import Groq  # installed with langchain-groq
 
-    client = Groq()  # reads GROQ_API_KEY
+    # A short, bounded wait: a stuck call should end in a clear error, not a spinner that never stops.
+    client = Groq(timeout=float(os.environ.get("STT_TIMEOUT", "20")), max_retries=1)  # reads GROQ_API_KEY
     kwargs = {"language": language} if language else {}
     result = client.audio.transcriptions.create(
         file=(f"question.{ext}", audio),

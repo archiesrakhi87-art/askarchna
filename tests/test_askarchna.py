@@ -202,3 +202,16 @@ def test_tts_strips_citations_and_needs_a_key(monkeypatch):
     assert not tts.enabled()
     with pytest.raises(RuntimeError):
         tts.synthesize("hello")
+
+
+def test_health_voice_check_reports_each_stage(monkeypatch):
+    from askarchna import tts
+    from askarchna.voice_check import SAMPLE, SAMPLE_TYPE
+    client, seen = _voice_client(monkeypatch)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
+    monkeypatch.setattr(tts, "synthesize", lambda text, timeout=10.0: b"ID3mp3")
+    body = client.get("/health?voice=1").json()
+    assert body["stt_ok"] is True and body["stt_text"] == "What is AskArchna built with?"
+    assert seen["audio"] == SAMPLE and SAMPLE[:4] == b"\x1aE\xdf\xa3" and SAMPLE_TYPE == "audio/webm"
+    assert body["tts_ok"] is True and body["tts_bytes"] == 6
+    assert isinstance(body["stt_ms"], int) and isinstance(body["tts_ms"], int)

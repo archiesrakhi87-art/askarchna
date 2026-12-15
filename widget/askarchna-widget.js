@@ -24,6 +24,7 @@
   var CAN_SPEAK = !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
   var VOICE = !OFFLINE && CAN_RECORD && !(script && script.dataset.voice === "off");
   var MAX_SECONDS = 30;
+  var VOICE_TIMEOUT = 45;  // seconds to wait for a spoken answer
   // Wake the server while the visitor reads the page, so the first question doesn't wait for a cold start.
   if (!OFFLINE && window.fetch) { fetch(API + "/health").catch(function () {}); }
 
@@ -175,7 +176,11 @@
     var pending = add("Thinking…", "ab-bot");
     mic.disabled = true; send.disabled = true;
     var url = API + "/voice?app=" + encodeURIComponent(APP) + "&session_id=" + encodeURIComponent(session) + "&lang=" + VOICE_LANG.split("-")[0];
-    fetch(url, { method: "POST", headers: { "Content-Type": (blob.type || "audio/webm").split(";")[0] }, body: blob })
+    // Never leave "Thinking…" up for good: give up after VOICE_TIMEOUT seconds with a clear message.
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var guard = setTimeout(function () { if (ctrl) ctrl.abort(); }, VOICE_TIMEOUT * 1000);
+    fetch(url, { method: "POST", headers: { "Content-Type": (blob.type || "audio/webm").split(";")[0] }, body: blob,
+      signal: ctrl ? ctrl.signal : undefined })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (data) {
           if (!r.ok) { var e = new Error("HTTP " + r.status); e.status = r.status; e.detail = data && data.detail; throw e; }
@@ -189,10 +194,14 @@
       })
       .catch(function (err) {
         mine.textContent = "(voice question)";
-        var friendly = err && [413, 415, 422, 429].indexOf(err.status) !== -1 && typeof err.detail === "string";
-        pending.textContent = friendly ? err.detail : "Sorry, I couldn't reach the assistant just now. Please try again in a moment, or type your question.";
+        var friendly = err && [413, 415, 422, 429, 503].indexOf(err.status) !== -1 && typeof err.detail === "string";
+        if (err && err.name === "AbortError") {
+          pending.textContent = "That took too long, so I stopped waiting. Please try again, or type your question.";
+        } else {
+          pending.textContent = friendly ? err.detail : "Sorry, I couldn't reach the assistant just now. Please try again in a moment, or type your question.";
+        }
       })
-      .then(function () { mic.disabled = false; send.disabled = false; log.scrollTop = log.scrollHeight; });
+      .then(function () { clearTimeout(guard); mic.disabled = false; send.disabled = false; log.scrollTop = log.scrollHeight; });
   }
 
   function startRecording() {
