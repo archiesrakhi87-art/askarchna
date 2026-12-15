@@ -335,3 +335,20 @@ def test_chat_saves_the_turn_after_replying_not_before(monkeypatch):
     assert r.status_code == 200
     assert seen["save_memory"] is False  # the answer didn't wait for the memory write
     assert seen["saved"] == ("portfolio", "abcd1234", "What is AskArchna?", "LangChain and LangGraph [1].")
+
+
+def test_a_named_project_is_always_in_the_sources(settings):
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    assert "hireai" in bot.named["portfolio"]
+    state = {"standalone": "What technology stack was used to build HireAI in Archna's portfolio?",
+             "app": "portfolio", "session_key": "portfolio:x", "messages": []}
+    docs = bot.retrieve(state)["docs"]
+    assert "HireAI" in docs[0].metadata["section"]
+    assert len(docs) == settings.top_k
+    assert "Lovable" in docs[0].page_content
+
+
+def test_condense_keeps_the_users_words():
+    from askarchna.assistant import CONDENSE_PROMPT
+    text = CONDENSE_PROMPT.messages[0].prompt.template
+    assert "keep the user's own words" in text

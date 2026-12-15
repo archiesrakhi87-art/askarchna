@@ -33,13 +33,16 @@ from langgraph.graph.message import add_messages
 
 from .config import APPS, Settings, app_refusal, app_role
 from .embeddings import get_embeddings
+from .ingest import load_documents, split_documents
 from .llm import get_llm
 from .vectorstore import get_vector_store
 
 
 CONDENSE_PROMPT = ChatPromptTemplate.from_messages([
     ("system", "Rewrite the user's follow-up question as one standalone question about {app_name}, "
-               "using the conversation for context. Return only the question, nothing else."),
+               "using the conversation for context. Replace words like it, that or they with the name they "
+               "refer to, and otherwise keep the user's own words: don't add words they didn't use. "
+               "Return only the question, nothing else."),
     MessagesPlaceholder("history"),
     ("human", "Follow-up question: {question}\nStandalone question:"),
 ])
@@ -136,6 +139,36 @@ class Reply:
         return [self.sources[n - 1] for n in self.cited]
 
 
+def named_sections(settings: Settings) -> dict[str, dict[str, list[Document]]]:
+    """Per app, the sections whose heading starts with a name, like "HireAI: AI hiring ...", keyed by
+    the lower-cased name. A question that names one of them always gets that section, because a
+    short name like HireAI is easy for similarity search to miss among longer, wordier sections."""
+    named: dict[str, dict[str, list[Document]]] = {}
+    try:
+        chunks = split_documents(load_documents(settings.knowledge_dir))
+    except FileNotFoundError:
+        return named
+    for c in chunks:
+        heading = c.metadata["section"].split(" › ")[-1]
+        if ":" in heading:
+            name = heading.split(":", 1)[0].strip().lower()
+            named.setdefault(c.metadata["app"], {}).setdefault(name, []).append(c)
+    return named
+
+
+def pin_named(query: str, docs: list[Document], named: dict[str, list[Document]], k: int,
+              most: int = 2) -> list[Document]:
+    """Put the sections the question names first (at most `most` names), then the search results."""
+    q = query.lower()
+    hits = [name for name in named if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", q)][:most]
+    if not hits:
+        return docs
+    pinned = [named[name][0] for name in hits]
+    seen = {d.page_content for d in pinned}
+    rest = [d for d in docs if d.page_content not in seen]
+    return (pinned + rest)[:max(k, len(pinned))]
+
+
 def format_sources(docs: list[Document]) -> str:
     if not docs:
         return "(no sources found)"
@@ -189,6 +222,7 @@ class AppAssistant:
         self.kb = get_vector_store(self.settings.collection, self.settings, self.embeddings)
         self.memory = get_vector_store(self.settings.memory_collection, self.settings, self.embeddings)
         self.checkpointer = make_checkpointer(self.settings)
+        self.named = named_sections(self.settings)
         self._timings: dict[str, int] = {}
         self.graph = self._build_graph().compile(checkpointer=self.checkpointer)
 
@@ -221,6 +255,7 @@ class AppAssistant:
         with ThreadPoolExecutor(max_workers=2) as pool:
             recalled = pool.submit(recall) if self.settings.memory_k > 0 else None
             docs = self.kb.similarity_search(query, k=self.settings.top_k, filter={"app": state["app"]})
+            docs = pin_named(query, docs, self.named.get(state["app"], {}), self.settings.top_k)
             hits = recalled.result() if recalled else []
         if self.settings.memory_k > 0:
             in_window = {str(m.content) for m in self._recent(state)}

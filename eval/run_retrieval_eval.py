@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from askarchna.assistant import named_sections, pin_named  # noqa: E402
 from askarchna.config import Settings  # noqa: E402
 from askarchna.ingest import build_index  # noqa: E402
 from askarchna.vectorstore import get_vector_store  # noqa: E402
@@ -27,11 +28,13 @@ def main() -> None:
     if not args.no_rebuild:
         build_index(settings)
     store = get_vector_store(settings.collection, settings)
+    named = named_sections(settings)  # the live bot puts a section the question names first
     rows = [json.loads(line) for line in (ROOT / "eval" / "questions.jsonl").read_text().splitlines() if line]
     hit1 = hitk = rr = 0.0
     misses = []
     for row in rows:
         docs = store.similarity_search(row["q"], k=args.k, filter={"app": row["app"]})
+        docs = pin_named(row["q"], docs, named.get(row["app"], {}), args.k)
         files = [d.metadata["source"] for d in docs]
         if files and files[0] == row["source"]:
             hit1 += 1
