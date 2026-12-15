@@ -54,6 +54,8 @@ Answer using ONLY the numbered sources below.
 - Don't add praise the sources don't use, such as "proven", "deep", "sophisticated" or "world-class". Plain facts
   persuade better.
 - Read every source before deciding. If any source mentions what the question asks about, answer from it.
+  For a yes-or-no question about her experience, say what the sources do show, for example "The sources list
+  Docker under what she is studying now, not as something she has used in production."
   If the sources answer only part of the question, say what they do say and say plainly what they don't.
   Reply exactly "{refusal}" only when no source mentions the subject at all; you may then suggest a related
   question the sources can answer.
