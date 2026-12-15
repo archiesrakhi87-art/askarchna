@@ -5,10 +5,12 @@
  * It calls POST {data-api}/chat and shows the answer with its numbered sources.
  * Answers are rendered as plain text (never as HTML).
  *
- * Voice: a "Speak" button records a question (up to 30 seconds) and sends it to POST {data-api}/voice,
- * where Whisper on Groq turns it into text and the same RAG answers it. The answer comes back with
- * Deepgram audio when the API has a DEEPGRAM_API_KEY; otherwise, or if that audio can't play,
- * the browser reads it aloud with its own voice (speechSynthesis).
+ * Voice works like a call: tap "Speak" once and talk. Your words appear as you say them (the browser's
+ * own speech recognition) with a sound level; after a short pause (data-voice-pause, default 1.5 s) the
+ * question goes to POST {data-api}/chat with "speak": true and the answer is read aloud (Deepgram when the
+ * API has a DEEPGRAM_API_KEY, otherwise the browser's voice). Then it listens again, until "End call".
+ * Where the browser has no live speech recognition (Firefox), the recording goes to POST /voice and
+ * Whisper on Groq reads it instead.
  * Options: data-voice="off" hides the button; data-voice-lang="en-IN" picks the spoken accent.
  */
 (function () {
@@ -23,7 +25,10 @@
   var CAN_RECORD = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   var CAN_SPEAK = !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
   var VOICE = !OFFLINE && CAN_RECORD && !(script && script.dataset.voice === "off");
-  var MAX_SECONDS = 30;
+  var MAX_SECONDS = 30;  // longest single question
+  // The question is done once you've been quiet this long (data-voice-pause, in seconds).
+  var PAUSE_MS = Math.round(1000 * (parseFloat(script && script.dataset.voicePause) || 1.5));
+  var QUIET_MS = 10000;  // end the call if nothing is said for this long
   var VOICE_TIMEOUT = 45;  // seconds to wait for a spoken answer
   // Wake the server while the visitor reads the page, so the first question doesn't wait for a cold start.
   if (!OFFLINE && window.fetch) { fetch(API + "/health").catch(function () {}); }
@@ -53,7 +58,9 @@
     ".ab-send{flex-shrink:0;border:0;border-radius:10px;padding:0 14px;background:var(--brand,#4338ca);color:#fff;font-weight:600;cursor:pointer}" +
     ".ab-send:disabled{opacity:.5;cursor:default}" +
     ".ab-mic{flex-shrink:0;border:1px solid var(--brand,#4338ca);border-radius:10px;padding:0 12px;background:transparent;color:var(--brand,#4338ca);font-weight:600;cursor:pointer}" +
-    ".ab-mic.on{background:#c62828;border-color:#c62828;color:#fff}.ab-mic:disabled{opacity:.5;cursor:default}.ab-note{font-size:11px;color:var(--muted,#5d5a66);padding:0 14px 8px}";
+    ".ab-mic.on{background:#c62828;border-color:#c62828;color:#fff}" +
+    ".ab-level{height:4px;margin-top:6px;border-radius:2px;background:rgba(255,255,255,.3);overflow:hidden}" +
+    ".ab-level i{display:block;height:100%;width:0;background:#fff;transition:width .1s}.ab-mic:disabled{opacity:.5;cursor:default}.ab-note{font-size:11px;color:var(--muted,#5d5a66);padding:0 14px 8px}";
   var style = document.createElement("style"); style.textContent = css; document.head.appendChild(style);
 
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; }
@@ -75,7 +82,8 @@
   function add(text, who) { var m = el("div", "ab-msg " + who, text); log.appendChild(m); log.scrollTop = log.scrollHeight; return m; }
   function toggle(open) { panel.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); if (open) input.focus(); }
   btn.addEventListener("click", function () { toggle(!panel.classList.contains("open")); });
-  close.addEventListener("click", function () { toggle(false); stopSpeaking(); if (recorder && recorder.state === "recording") { cancelled = true; recorder.stop(); } });
+  var stopVoice = function () {};
+  close.addEventListener("click", function () { toggle(false); stopVoice(); });
   // Any link marked data-askarchna-open (for example "Try it now") opens the chat.
   document.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target.closest("[data-askarchna-open]") : null;
@@ -84,13 +92,13 @@
   add(OFFLINE
     ? "Hi, I'm AskArchna. I'm getting set up and will answer questions about Archna's work here soon. Until then, her projects, skills and experience are all on this page, and the Contact section reaches her directly."
     : VOICE
-      ? "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience. Type, or tap Speak and ask out loud."
+      ? "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience. Type, or tap Speak and just talk: I'll answer out loud and keep listening until you tap End call."
       : "Hi, I'm AskArchna. Ask me about Archna's projects, skills or experience.", "ab-bot");
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var q = input.value.trim(); if (!q) return;
-    stopSpeaking();
+    stopVoice();
     add(q, "ab-me"); input.value = "";
     if (OFFLINE) {
       add("I can't answer yet because I'm still being set up. Please check back soon, or use the Contact section to reach Archna.", "ab-bot");
@@ -114,28 +122,22 @@
     }
   }
 
-  // ---- Voice: record, send to /voice, read the answer aloud ----
-  var recorder = null, chunks = [], timer = null, cancelled = false, speaking = false;
+  // ---- Voice: a call. Tap Speak once; it listens, answers out loud, then listens again until End call. ----
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;  // live words while speaking (Edge, Chrome, Safari)
+  var callOn = false, phase = "idle", stream = null, ctx = null, analyser = null, meter = null;
+  var rec = null, srBroken = !SR, heard = "", interim = "", recorder = null, chunks = [];
+  var mine = null, liveText = null, level = null, turnStart = 0, lastSound = 0, lastWords = 0, firstSound = 0, spoke = false, noise = 0.01;
+  var speaking = false;
   var player = window.Audio ? new Audio() : null;
   var SILENCE = "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
 
-  // Phones only let a page play sound that starts from a tap, so the Stop tap primes the player.
+  // Phones only let a page play sound that starts from a tap, so the Speak tap primes the player.
   function unlockAudio() {
     if (!player) return;
     try { player.src = SILENCE; var p = player.play(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
   }
 
-  function done() { speaking = false; setMic("Speak", false); }
-
-  function playAnswer(data) {
-    if (!player || !data.audio) { speak(data.answer); return; }
-    speaking = true; setMic("Stop voice", false);
-    player.onended = done;
-    player.onerror = function () { player.onerror = null; speak(data.answer); };
-    player.src = "data:" + (data.audio_type || "audio/mpeg") + ";base64," + data.audio;
-    var p = player.play();
-    if (p && p.catch) p.catch(function () { player.onerror = null; speak(data.answer); });
-  }
+  function setMic(label, on) { mic.textContent = label; mic.classList.toggle("on", !!on); }
 
   function pickType() {
     var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
@@ -143,18 +145,32 @@
     return "";
   }
 
-  function setMic(label, on) { mic.textContent = label; mic.classList.toggle("on", !!on); }
-
   function stopSpeaking() {
     if (CAN_SPEAK && speaking) { window.speechSynthesis.cancel(); }
     if (player && speaking) { player.onended = player.onerror = null; try { player.pause(); } catch (e) { /* ignore */ } }
     speaking = false;
-    if (!recorder || recorder.state !== "recording") setMic("Speak", false);
+  }
+
+  // After the answer has been spoken, listen for the next question while the call is on.
+  function afterSpeaking() { speaking = false; if (callOn && phase === "speaking") listen(); }
+
+  function playAnswer(data) {
+    phase = "speaking";
+    var src = data.audio_url ? API + data.audio_url
+      : data.audio ? "data:" + (data.audio_type || "audio/mpeg") + ";base64," + data.audio : "";
+    if (!player || !src) { speak(data.answer); return; }
+    speaking = true;
+    player.onended = afterSpeaking;
+    // If the voice link fails, the browser reads the answer instead.
+    player.onerror = function () { player.onerror = null; speak(data.answer); };
+    player.src = src;  // streams, so it starts playing before the whole answer has been voiced
+    var p = player.play();
+    if (p && p.catch) p.catch(function () { player.onerror = null; speak(data.answer); });
   }
 
   function speak(text) {
-    if (!CAN_SPEAK || !text) return;
-    var clean = text.replace(/\s*\[\d+\]/g, "").replace(/\s+/g, " ").trim();
+    if (!CAN_SPEAK || !text) { afterSpeaking(); return; }
+    var clean = text.replace(/\s*\[\d+\]/g, "").replace(/\*+/g, "").replace(/\s+/g, " ").trim();
     // Chrome stops long utterances after about 15 seconds, so speak one sentence at a time.
     var parts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
     var voices = window.speechSynthesis.getVoices() || [];
@@ -162,75 +178,191 @@
     for (var i = 0; i < voices.length && !voice; i++) { if (voices[i].lang === VOICE_LANG) voice = voices[i]; }
     for (var j = 0; j < voices.length && !voice; j++) { if ((voices[j].lang || "").indexOf(VOICE_LANG.split("-")[0]) === 0) voice = voices[j]; }
     window.speechSynthesis.cancel();
-    speaking = true; setMic("Stop voice", false);
+    speaking = true;
     parts.forEach(function (part, n) {
       var u = new SpeechSynthesisUtterance(part.trim());
       u.lang = voice ? voice.lang : VOICE_LANG; if (voice) u.voice = voice;
-      if (n === parts.length - 1) { u.onend = u.onerror = done; }
+      if (n === parts.length - 1) { u.onend = u.onerror = afterSpeaking; }
       window.speechSynthesis.speak(u);
     });
   }
 
-  function sendVoice(blob) {
-    var mine = add("Listening…", "ab-me");
+  // How loud the microphone is right now (0 to about 0.5).
+  function loudness() {
+    if (!analyser) return 0;
+    var buf = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(buf);
+    var sum = 0; for (var i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.sqrt(sum / buf.length);
+  }
+
+  function showWords() {
+    if (!liveText) return;
+    var words = (heard + " " + interim).replace(/\s+/g, " ").trim();
+    liveText.textContent = words || "Listening… go ahead and ask";
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function startRecognition() {
+    if (srBroken) return;
+    try {
+      rec = new SR(); rec.lang = VOICE_LANG; rec.continuous = true; rec.interimResults = true;
+      rec.onresult = function (e) {
+        interim = "";
+        for (var i = e.resultIndex; i < e.results.length; i++) {
+          var t = e.results[i][0].transcript;
+          if (e.results[i].isFinal) heard += " " + t; else interim += " " + t;
+        }
+        if ((heard + interim).trim()) { spoke = true; lastWords = Date.now(); }
+        showWords();
+      };
+      rec.onerror = function (e) { if (e && e.error !== "no-speech" && e.error !== "aborted") srBroken = true; };
+      // Browsers end recognition on their own after a while; carry on while this turn is still listening.
+      rec.onend = function () { if (phase === "listening" && !srBroken) { try { rec.start(); } catch (err) { /* ignore */ } } };
+      rec.start();
+    } catch (e) { srBroken = true; }
+  }
+
+  function listen() {
+    if (!callOn) return;
+    phase = "listening"; heard = ""; interim = ""; spoke = false; firstSound = 0; chunks = [];
+    turnStart = lastSound = lastWords = Date.now();
+    mine = add("", "ab-me");
+    liveText = el("span", "", ""); mine.appendChild(liveText);
+    level = el("div", "ab-level"); level.appendChild(el("i")); mine.appendChild(level);
+    showWords();
+    startRecognition();
+    // A recording too, in case the browser's live words aren't available; Whisper then reads it.
+    try {
+      var type = pickType();
+      recorder = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream);
+      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.start(250);
+    } catch (e) { recorder = null; }
+    clearInterval(meter);
+    meter = setInterval(tick, 100);
+  }
+
+  // Ten times a second: move the sound level, and decide whether the question is finished.
+  function tick() {
+    if (phase !== "listening") return;
+    var v = loudness(), now = Date.now();
+    // Follow the room's background noise (down fast, up slowly), and count only sound well above it.
+    noise = v < noise ? noise * 0.8 + v * 0.2 : noise * 0.995 + v * 0.005;
+    if (v > Math.max(0.012, noise * 2.5)) {
+      lastSound = now; if (!firstSound) firstSound = now;
+      if (analyserOnly()) spoke = true;
+    }
+    // Sound but still no live words after a few seconds: the browser's recognition isn't working, so rely on the level.
+    if (!analyserOnly() && firstSound && !spoke && now - firstSound > 2500) { srBroken = true; spoke = true; }
+    if (level && level.firstChild) level.firstChild.style.width = Math.min(100, Math.round(v / 0.15 * 100)) + "%";
+    // With live words, the question ends when the words stop; without them, when the sound stops.
+    var quietSince = analyserOnly() ? lastSound : lastWords;
+    if (spoke && now - quietSince >= PAUSE_MS) { finishTurn(); return; }
+    if (!spoke && now - turnStart >= QUIET_MS) { mine.remove(); endCall("I didn't hear anything, so I ended the call. Tap Speak when you're ready."); return; }
+    if (now - turnStart >= MAX_SECONDS * 1000) finishTurn();
+  }
+
+  // True when the browser isn't giving live words, so the sound level alone decides.
+  function analyserOnly() { return srBroken || !rec; }
+
+  function stopListening() {
+    clearInterval(meter);
+    if (rec) { rec.onend = null; try { rec.stop(); } catch (e) { /* ignore */ } rec = null; }
+    if (recorder && recorder.state === "recording") { try { recorder.stop(); } catch (e) { /* ignore */ } }
+    if (level) { level.remove(); level = null; }
+  }
+
+  function finishTurn() {
+    phase = "thinking";
+    var r = rec, proceeded = false;
+    rec = null;
+    stopListening();
+    // Let the browser hand over its last words (and the recorder its last audio) before asking.
+    function proceed() {
+      if (proceeded) return; proceeded = true;
+      if (!callOn) return;
+      var words = (heard + " " + interim).replace(/\s+/g, " ").trim();
+      var blob = chunks.length ? new Blob(chunks, { type: (recorder && recorder.mimeType) || "audio/webm" }) : null;
+      if (!words && (!blob || blob.size < 1000)) {
+        liveText.textContent = "(no words heard)";
+        endCall("I didn't catch that, so I ended the call. Tap Speak to try again.");
+        return;
+      }
+      liveText.textContent = words || "(voice question)";
+      ask(words, blob);
+    }
+    if (r && !srBroken) {
+      r.onend = proceed;
+      try { r.stop(); } catch (e) { proceed(); }
+      setTimeout(proceed, 900);
+    } else {
+      if (r) { r.onend = null; try { r.stop(); } catch (e) { /* ignore */ } }
+      setTimeout(proceed, 300);
+    }
+  }
+
+  function ask(words, blob) {
     var pending = add("Thinking…", "ab-bot");
-    mic.disabled = true; send.disabled = true;
-    var url = API + "/voice?app=" + encodeURIComponent(APP) + "&session_id=" + encodeURIComponent(session) + "&lang=" + VOICE_LANG.split("-")[0];
-    // Never leave "Thinking…" up for good: give up after VOICE_TIMEOUT seconds with a clear message.
     var ctrl = window.AbortController ? new AbortController() : null;
     var guard = setTimeout(function () { if (ctrl) ctrl.abort(); }, VOICE_TIMEOUT * 1000);
-    fetch(url, { method: "POST", headers: { "Content-Type": (blob.type || "audio/webm").split(";")[0] }, body: blob,
-      signal: ctrl ? ctrl.signal : undefined })
-      .then(function (r) {
+    var req = words
+      ? fetch(API + "/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl ? ctrl.signal : undefined,
+          body: JSON.stringify({ app: APP, session_id: session, message: words.slice(0, 1000), speak: true }) })
+      : fetch(API + "/voice?app=" + encodeURIComponent(APP) + "&session_id=" + encodeURIComponent(session) + "&lang=" + VOICE_LANG.split("-")[0],
+          { method: "POST", headers: { "Content-Type": (blob.type || "audio/webm").split(";")[0] }, body: blob, signal: ctrl ? ctrl.signal : undefined });
+    req.then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (data) {
           if (!r.ok) { var e = new Error("HTTP " + r.status); e.status = r.status; e.detail = data && data.detail; throw e; }
           return data;
         });
       })
       .then(function (data) {
-        mine.textContent = data.transcript || "(voice question)";
+        if (data.transcript) liveText.textContent = data.transcript;
         show(pending, data);
-        playAnswer(data);
+        log.scrollTop = log.scrollHeight;
+        if (callOn) playAnswer(data);
       })
       .catch(function (err) {
-        mine.textContent = "(voice question)";
         var friendly = err && [413, 415, 422, 429, 503].indexOf(err.status) !== -1 && typeof err.detail === "string";
-        if (err && err.name === "AbortError") {
-          pending.textContent = "That took too long, so I stopped waiting. Please try again, or type your question.";
-        } else {
-          pending.textContent = friendly ? err.detail : "Sorry, I couldn't reach the assistant just now. Please try again in a moment, or type your question.";
-        }
+        if (err && err.name === "AbortError") pending.textContent = "That took too long, so I stopped waiting. Please try again, or type your question.";
+        else pending.textContent = friendly ? err.detail : "Sorry, I couldn't reach the assistant just now. Please try again in a moment, or type your question.";
+        endCall();
       })
-      .then(function () { clearTimeout(guard); mic.disabled = false; send.disabled = false; log.scrollTop = log.scrollHeight; });
+      .then(function () { clearTimeout(guard); });
   }
 
-  function startRecording() {
-    stopSpeaking();
-    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-      var type = pickType();
-      recorder = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream);
-      chunks = []; cancelled = false;
-      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
-      recorder.onstop = function () {
-        clearTimeout(timer);
-        stream.getTracks().forEach(function (t) { t.stop(); });
-        setMic("Speak", false);
-        if (cancelled) return;
-        var blob = new Blob(chunks, { type: recorder.mimeType || type || "audio/webm" });
-        if (blob.size < 1000) { add("I didn't catch anything. Tap Speak, ask your question, then tap Stop.", "ab-bot"); return; }
-        sendVoice(blob);
-      };
-      recorder.start();
-      setMic("Stop", true);
-      timer = setTimeout(function () { if (recorder.state === "recording") recorder.stop(); }, MAX_SECONDS * 1000);
+  function startCall() {
+    unlockAudio();
+    var audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    navigator.mediaDevices.getUserMedia({ audio: audio }).then(function (s) {
+      stream = s; callOn = true; setMic("End call", true);
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        try {
+          ctx = new AC(); analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
+          ctx.createMediaStreamSource(stream).connect(analyser);
+          if (ctx.resume) ctx.resume();
+        } catch (e) { analyser = null; }
+      }
+      listen();
     }).catch(function () {
       add("I couldn't use your microphone. Allow it in your browser, or type your question instead.", "ab-bot");
     });
   }
 
-  mic.addEventListener("click", function () {
-    if (recorder && recorder.state === "recording") { unlockAudio(); recorder.stop(); return; }
-    if (speaking) { stopSpeaking(); return; }
-    startRecording();
-  });
+  function endCall(message) {
+    callOn = false;
+    stopListening();
+    stopSpeaking();
+    if (liveText && phase === "listening" && !(heard + interim).trim()) { mine.remove(); }
+    phase = "idle";
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    if (ctx && ctx.close) { try { ctx.close(); } catch (e) { /* ignore */ } }
+    ctx = analyser = null;
+    setMic("Speak", false);
+    if (message) add(message, "ab-bot");
+  }
+
+  mic.addEventListener("click", function () { if (callOn) endCall(); else startCall(); });
+  stopVoice = function () { if (callOn) endCall(); };
 })();

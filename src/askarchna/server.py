@@ -51,8 +51,9 @@ class ChatOut(BaseModel):
     answer: str
     sources: list[SourceOut]
     abstained: bool
-    # The answer read aloud by Deepgram (base64 MP3), only when asked for. None means "use the browser's own voice".
-    audio: str | None = None
+    # A link (on this API) that streams Deepgram reading the answer, only when asked for.
+    # None means "use the browser's own voice".
+    audio_url: str | None = None
     audio_type: str | None = None
     timings: dict[str, int] | None = None  # milliseconds per step, to see where the time goes
 
@@ -264,22 +265,33 @@ def _answer(app_key: str, session_id: str, message: str) -> ChatOut:
 
 
 def _spoken(reply: ChatOut) -> ChatOut:
-    """Add Deepgram's reading of the bot's own answer. On any failure the browser voice takes over."""
-    import base64
+    """Attach a short-lived link that reads the bot's own answer aloud. Without Deepgram, the browser speaks."""
+    from . import tts
+
+    text = tts.speakable(reply.answer)[: tts.MAX_CHARS]
+    if tts.enabled() and text:
+        reply.audio_url, reply.audio_type = "/speak?t=" + tts.sign(text), "audio/mpeg"
+    return reply
+
+
+@app.get("/speak", include_in_schema=False)
+def speak(t: str, request: Request):
+    """Stream Deepgram's reading of an answer this server just gave (see tts.sign)."""
+    from fastapi.responses import StreamingResponse
 
     from . import tts
 
-    if not tts.enabled():
-        return reply
-    started = time.monotonic()
+    text = tts.verify(t)
+    if text is None:
+        raise HTTPException(403, "This spoken answer has expired. Please ask again.")
+    if not _allow("speak:" + _client(request)):
+        raise HTTPException(429, "Too many spoken answers in a short time. Please try again in a few minutes.")
     try:
-        mp3 = tts.synthesize(tts.speakable(reply.answer))
-    except Exception as exc:  # the answer itself is unaffected
-        log.warning("text-to-speech failed, browser voice will be used: %s", _clean(exc))
-        return reply
-    reply.audio, reply.audio_type = base64.b64encode(mp3).decode(), "audio/mpeg"
-    reply.timings = {**(reply.timings or {}), "speak": round((time.monotonic() - started) * 1000)}
-    return reply
+        pieces = tts.stream(text)
+    except Exception as exc:  # the widget falls back to the browser's voice
+        log.warning("text-to-speech failed: %s", _clean(exc))
+        raise HTTPException(503, "The voice isn't available right now.") from None
+    return StreamingResponse(pieces, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/chat", response_model=ChatOut)
@@ -339,7 +351,7 @@ async def voice(request: Request,
     listen_ms = round((time.monotonic() - started) * 1000)
     reply = await run_in_threadpool(_answer, app_key, session_id, transcript)
     log.info("voice: answered after %d ms", (time.monotonic() - started) * 1000)
-    reply = await run_in_threadpool(_spoken, reply)
+    reply = _spoken(reply)
     reply.timings = {"listen": listen_ms, **(reply.timings or {})}
     log.info("voice: done after %d ms (timings %s)", (time.monotonic() - started) * 1000, reply.timings)
     return VoiceOut(transcript=transcript, **reply.model_dump())
@@ -355,9 +367,14 @@ document.getElementById("text").onclick = async function () {
   try {
     var r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({app: "portfolio", session_id: "voicetest" + Date.now(), message: "What is AskArchna built with?", speak: true})});
-    var body = await r.json();
-    if (body.audio) body.audio = body.audio.length + " base64 characters";
-    out.textContent = "HTTP " + r.status + " after " + Math.round(performance.now() - t0) + " ms\\n" + JSON.stringify(body, null, 2);
+    var body = await r.json(), t1 = performance.now(), extra = "";
+    if (body.audio_url) {
+      var s = await fetch(body.audio_url), reader = s.body.getReader(), first = 0, size = 0, part;
+      while (!(part = await reader.read()).done) { if (!first) first = performance.now(); size += part.value.length; }
+      extra = "\\nvoice: HTTP " + s.status + ", first sound after " + Math.round(first - t1) + " ms, all " + size + " bytes after " + Math.round(performance.now() - t1) + " ms";
+      body.audio_url = body.audio_url.length + " characters";
+    }
+    out.textContent = "HTTP " + r.status + " after " + Math.round(t1 - t0) + " ms" + extra + "\\n" + JSON.stringify(body, null, 2);
   } catch (e) { out.textContent = "Failed after " + Math.round(performance.now() - t0) + " ms: " + e; }
 };
 document.getElementById("go").onclick = async function () {
@@ -367,9 +384,14 @@ document.getElementById("go").onclick = async function () {
     var audio = await (await fetch("/voice-sample")).blob();
     var r = await fetch("/voice?app=portfolio&session_id=voicetest" + Date.now() + "&lang=en",
       {method: "POST", headers: {"Content-Type": "audio/webm"}, body: audio});
-    var body = await r.json();
-    if (body.audio) body.audio = body.audio.length + " base64 characters";
-    out.textContent = "HTTP " + r.status + " after " + Math.round(performance.now() - t0) + " ms\\n" + JSON.stringify(body, null, 2);
+    var body = await r.json(), t1 = performance.now(), extra = "";
+    if (body.audio_url) {
+      var s = await fetch(body.audio_url), reader = s.body.getReader(), first = 0, size = 0, part;
+      while (!(part = await reader.read()).done) { if (!first) first = performance.now(); size += part.value.length; }
+      extra = "\\nvoice: HTTP " + s.status + ", first sound after " + Math.round(first - t1) + " ms, all " + size + " bytes after " + Math.round(performance.now() - t1) + " ms";
+      body.audio_url = body.audio_url.length + " characters";
+    }
+    out.textContent = "HTTP " + r.status + " after " + Math.round(t1 - t0) + " ms" + extra + "\\n" + JSON.stringify(body, null, 2);
   } catch (e) { out.textContent = "Failed after " + Math.round(performance.now() - t0) + " ms: " + e; }
 };
 </script>"""

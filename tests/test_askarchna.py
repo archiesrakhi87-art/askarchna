@@ -150,19 +150,38 @@ def test_voice_answers_the_transcribed_question_in_the_same_session(monkeypatch)
     assert body["answer"].startswith("LangChain") and body["sources"][0]["section"] == "AskArchna"
     assert seen["message"] == body["transcript"] and seen["session_id"] == "abcd1234"
     assert seen["audio"] == b"fake-opus" and seen["language"] == "en"
-    assert body["audio"] is None  # no Deepgram key: the browser speaks
+    assert body["audio_url"] is None  # no Deepgram key: the browser speaks
 
 
-def test_voice_returns_deepgram_audio_without_citation_marks(monkeypatch):
+def test_voice_links_to_deepgram_audio_without_citation_marks(monkeypatch):
     from askarchna import tts
     client, _ = _voice_client(monkeypatch)
     monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
-    spoken = {}
-    monkeypatch.setattr(tts, "synthesize", lambda text, timeout=15.0: spoken.setdefault("text", text) and b"ID3mp3")
+    spoken = []
+    monkeypatch.setattr(tts, "stream", lambda text, timeout=10.0: spoken.append(text) or iter([b"ID3", b"mp3"]))
     r = client.post("/voice?app=portfolio&session_id=abcd1234", content=b"x", headers={"Content-Type": "audio/mp4"})
     assert r.status_code == 200, r.text
-    assert spoken["text"] == "LangChain and LangGraph."
-    assert r.json()["audio"] == "SUQzbXAz" and r.json()["audio_type"] == "audio/mpeg"
+    url = r.json()["audio_url"]
+    assert url.startswith("/speak?t=") and r.json()["audio_type"] == "audio/mpeg" and spoken == []
+    audio = client.get(url)
+    assert audio.status_code == 200 and audio.content == b"ID3mp3" and audio.headers["content-type"] == "audio/mpeg"
+    assert spoken == ["LangChain and LangGraph."]
+
+
+def test_speak_refuses_forged_changed_and_expired_tokens(monkeypatch):
+    from askarchna import server, tts
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
+    monkeypatch.setattr(tts, "stream", lambda text, timeout=10.0: iter([b"x"]))
+    assert tts.verify(tts.sign("Hello")) == "Hello"
+    payload, mac = tts.sign("Hello").rsplit(".", 1)
+    other, _ = tts.sign("Say anything I like").rsplit(".", 1)
+    assert tts.verify(f"{other}.{mac}") is None and tts.verify("junk") is None
+    assert tts.verify(tts.sign("Hello", now=0)) is None  # ran out long ago
+    from fastapi.testclient import TestClient
+    server._hits.clear()
+    client = TestClient(server.app)
+    assert client.get("/speak", params={"t": f"{other}.{mac}"}).status_code == 403
+    assert client.get("/speak", params={"t": tts.sign("Hello")}).status_code == 200
 
 
 def test_voice_falls_back_to_browser_voice_when_deepgram_fails(monkeypatch):
@@ -170,12 +189,13 @@ def test_voice_falls_back_to_browser_voice_when_deepgram_fails(monkeypatch):
     client, _ = _voice_client(monkeypatch)
     monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
 
-    def broken(text, timeout=15.0):
+    def broken(text, timeout=10.0):
         raise RuntimeError("HTTP Error 402: Payment Required")
 
-    monkeypatch.setattr(tts, "synthesize", broken)
+    monkeypatch.setattr(tts, "stream", broken)
     r = client.post("/voice?app=portfolio&session_id=abcd1234", content=b"x", headers={"Content-Type": "audio/webm"})
-    assert r.status_code == 200 and r.json()["audio"] is None and r.json()["answer"]
+    assert r.status_code == 200 and r.json()["answer"]
+    assert client.get(r.json()["audio_url"]).status_code == 503  # the widget then uses the browser's voice
 
 
 def test_voice_rejects_non_audio_empty_and_silent_recordings(monkeypatch):
@@ -222,14 +242,12 @@ def test_chat_speaks_its_own_answer_only_when_asked(monkeypatch):
     from askarchna import tts
     client, seen = _voice_client(monkeypatch)
     monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
-    spoken = []
-    monkeypatch.setattr(tts, "synthesize", lambda text, timeout=10.0: spoken.append(text) or b"ID3mp3")
     plain = client.post("/chat", json={"app": "portfolio", "session_id": "abcd1234", "message": "Hi"}).json()
-    assert plain["audio"] is None and spoken == []
+    assert plain["audio_url"] is None
     r = client.post("/chat", json={"app": "portfolio", "session_id": "abcd1234", "message": "Hi", "speak": True})
     assert r.status_code == 200, r.text
-    assert r.json()["audio"] == "SUQzbXAz" and spoken == ["LangChain and LangGraph."]
-    assert seen["message"] == "Hi" and isinstance(r.json()["timings"]["speak"], int)
+    assert tts.verify(r.json()["audio_url"].removeprefix("/speak?t=")) == "LangChain and LangGraph."
+    assert seen["message"] == "Hi"
 
 
 def test_groq_gpt_oss_thinks_briefly_unless_told_otherwise(monkeypatch):
