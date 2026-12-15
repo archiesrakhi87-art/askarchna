@@ -376,7 +376,7 @@ document.getElementById("text").onclick = async function () {
   out.textContent = "Sending...";
   try {
     var r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({app: "portfolio", session_id: "voicetest" + Date.now(), message: "What is AskArchna built with?", speak: true})});
+      body: JSON.stringify({app: "portfolio", session_id: "voicetest" + Date.now(), message: new URLSearchParams(location.search).get("q") || "What is AskArchna built with?", speak: !new URLSearchParams(location.search).has("text")})});
     var body = await r.json(), t1 = performance.now(), extra = "";
     if (body.audio_url) {
       var s = await fetch(body.audio_url), reader = s.body.getReader(), first = 0, size = 0, part;

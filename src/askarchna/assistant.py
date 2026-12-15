@@ -53,8 +53,9 @@ Answer using ONLY the numbered sources below.
   dates, numbers, people or skills.
 - Don't add praise the sources don't use, such as "proven", "deep", "sophisticated" or "world-class". Plain facts
   persuade better.
-- If the sources answer only part of the question, say what they do say and say plainly what they don't.
-  Reply exactly "{refusal}" only when nothing in the sources is relevant; you may then suggest a related
+- Read every source before deciding. If any source mentions what the question asks about, answer from it.
+  If the sources answer only part of the question, say what they do say and say plainly what they don't.
+  Reply exactly "{refusal}" only when no source mentions the subject at all; you may then suggest a related
   question the sources can answer.
 - {style}
 - Write plain text: no markdown headings, no bold, no em dashes.
