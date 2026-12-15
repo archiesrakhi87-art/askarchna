@@ -342,7 +342,7 @@ document.getElementById("go").onclick = async function () {
       {method: "POST", headers: {"Content-Type": "audio/webm"}, body: audio});
     var body = await r.json();
     if (body.audio) body.audio = body.audio.length + " base64 characters";
-    out.textContent = "HTTP " + r.status + " after " + Math.round(performance.now() - t0) + " ms\n" + JSON.stringify(body, null, 2);
+    out.textContent = "HTTP " + r.status + " after " + Math.round(performance.now() - t0) + " ms\\n" + JSON.stringify(body, null, 2);
   } catch (e) { out.textContent = "Failed after " + Math.round(performance.now() - t0) + " ms: " + e; }
 };
 </script>"""
