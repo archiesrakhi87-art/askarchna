@@ -57,6 +57,7 @@ class ChatOut(BaseModel):
     audio_type: str | None = None
     timings: dict[str, int] | None = None  # milliseconds per step, to see where the time goes
     retrieved: list[str] | None = None  # pages the search found, cited or not, to check retrieval live
+    searched_for: str | None = None  # the question after follow-ups are rewritten to stand alone
 
 
 # Small per-visitor limit so a public chat button can't use up the free LLM quota.
@@ -286,7 +287,8 @@ def _answer(app_key: str, session_id: str, message: str, spoken: bool = False,
         raise HTTPException(503, f"{_chat_reason(exc)} [{stage}]") from None
     return ChatOut(answer=reply.answer, abstained=reply.abstained, timings=dict(reply.timings or {}),
                    sources=[SourceOut(number=s.number, section=s.section, file=s.file) for s in reply.cited_sources],
-                   retrieved=[f"{s.file} > {s.section}" for s in reply.sources])
+                   retrieved=[f"{s.file} > {s.section}" for s in reply.sources],
+                   searched_for=reply.standalone_question)
 
 
 def _spoken(reply: ChatOut) -> ChatOut:
@@ -391,7 +393,7 @@ document.getElementById("text").onclick = async function () {
   out.textContent = "Sending...";
   try {
     var r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({app: "portfolio", session_id: "voicetest" + Date.now(), message: new URLSearchParams(location.search).get("q") || "What is AskArchna built with?", speak: !new URLSearchParams(location.search).has("text")})});
+      body: JSON.stringify({app: "portfolio", session_id: new URLSearchParams(location.search).get("sid") || ("voicetest" + Date.now()), message: new URLSearchParams(location.search).get("q") || "What is AskArchna built with?", speak: !new URLSearchParams(location.search).has("text")})});
     var body = await r.json(), t1 = performance.now(), extra = "";
     if (body.audio_url) {
       var s = await fetch(body.audio_url), reader = s.body.getReader(), first = 0, size = 0, part;
