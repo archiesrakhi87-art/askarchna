@@ -13,7 +13,7 @@ import time
 from collections import defaultdict, deque
 from functools import lru_cache
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -260,13 +260,26 @@ def _client(request: Request) -> str:
     return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
 
 
-def _answer(app_key: str, session_id: str, message: str, spoken: bool = False) -> ChatOut:
-    """The one RAG path that both the chat box and the voicebot use."""
+def _save_turn(bot, app_key: str, session_id: str, message: str, answer: str) -> None:
+    try:
+        bot.save_turn(app_key, session_id, message, answer)
+    except Exception:  # noqa: BLE001 - the visitor already has the answer; just log it
+        log.exception("saving the turn to long-term memory failed")
+
+
+def _answer(app_key: str, session_id: str, message: str, spoken: bool = False,
+            background: BackgroundTasks | None = None) -> ChatOut:
+    """The one RAG path that both the chat box and the voicebot use.
+
+    With background tasks, the long-term memory write runs after the reply is sent, so it adds no wait.
+    """
     stage = "while building the index"
     try:
         bot = _bot()
         stage = "while answering"
-        reply = bot.ask(app_key, session_id, message, spoken=spoken)
+        reply = bot.ask(app_key, session_id, message, spoken=spoken, save_memory=background is None)
+        if background is not None:
+            background.add_task(_save_turn, bot, app_key, session_id, message, reply.answer)
     except Exception as exc:  # log the details for the owner, show visitors a short, safe reason
         log.exception("chat failed %s", stage)
         _bot.cache_clear()
@@ -307,12 +320,12 @@ def speak(t: str, request: Request):
 
 
 @app.post("/chat", response_model=ChatOut)
-def chat(body: ChatIn, request: Request) -> ChatOut:
+def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> ChatOut:
     if not _allow(_client(request)):
         raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
     if body.app not in APPS:
         raise HTTPException(400, f"app must be one of {sorted(APPS)}")
-    reply = _answer(body.app, body.session_id, body.message, spoken=body.speak)
+    reply = _answer(body.app, body.session_id, body.message, spoken=body.speak, background=background)
     return _spoken(reply) if body.speak else reply
 
 
@@ -325,7 +338,7 @@ VOICE_MAX_BYTES = int(os.environ.get("VOICE_MAX_BYTES", str(4_000_000)))
 
 
 @app.post("/voice", response_model=VoiceOut)
-async def voice(request: Request,
+async def voice(request: Request, background: BackgroundTasks,
                 app_key: str = Query(alias="app"),
                 session_id: str = Query(min_length=4, max_length=64),
                 lang: str | None = Query(default=None, pattern=r"^[a-z]{2}$")) -> VoiceOut:
@@ -361,7 +374,7 @@ async def voice(request: Request,
     if not transcript:
         raise HTTPException(422, "I couldn't hear a question in that recording. Please try again.")
     listen_ms = round((time.monotonic() - started) * 1000)
-    reply = await run_in_threadpool(_answer, app_key, session_id, transcript, True)
+    reply = await run_in_threadpool(_answer, app_key, session_id, transcript, True, background)
     log.info("voice: answered after %d ms", (time.monotonic() - started) * 1000)
     reply = _spoken(reply)
     reply.timings = {"listen": listen_ms, **(reply.timings or {})}

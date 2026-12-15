@@ -180,7 +180,7 @@ def make_checkpointer(settings: Settings):
 
 
 class AppAssistant:
-    """LangGraph pipeline: condense -> retrieve (knowledge base + long-term memory) -> generate -> remember."""
+    """LangGraph pipeline: condense -> retrieve (knowledge base + long-term memory) -> generate; then save_turn."""
 
     def __init__(self, settings: Settings | None = None, llm=None, embeddings=None):
         self.settings = settings or Settings()
@@ -241,25 +241,25 @@ class AppAssistant:
         answer = plain_punctuation(normalize_citations(answer))
         return {"answer": answer, "messages": [AIMessage(content=answer)]}
 
-    def remember(self, state: ChatState) -> dict:
+    def save_turn(self, app: str, session_id: str, question: str, answer: str) -> None:
+        """Keep this exchange in long-term memory. The server runs it after the reply has gone out,
+        so nobody waits for the database write; follow-ups still see the turn through the chat history."""
         if self.settings.memory_k > 0:
-            clean = _CITATION.sub("", state["answer"]).strip()
+            clean = _CITATION.sub("", answer).strip()
             self.memory.add_texts(
-                [f"User asked: {state['question']}\nAssistant answered: {clean}"],
-                metadatas=[{"session": state["session_key"], "question": state["question"],
+                [f"User asked: {question}\nAssistant answered: {clean}"],
+                metadatas=[{"session": f"{app}:{session_id}", "question": question,
                             "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}],
             )
-        return {}
 
     def _build_graph(self) -> StateGraph:
         g = StateGraph(ChatState)
-        for name in ("condense", "retrieve", "generate", "remember"):
+        for name in ("condense", "retrieve", "generate"):
             g.add_node(name, self._timed(name, getattr(self, name)))
         g.add_edge(START, "condense")
         g.add_edge("condense", "retrieve")
         g.add_edge("retrieve", "generate")
-        g.add_edge("generate", "remember")
-        g.add_edge("remember", END)
+        g.add_edge("generate", END)
         return g
 
     def _timed(self, name: str, node):
@@ -276,7 +276,8 @@ class AppAssistant:
     def _config(app: str, session_id: str) -> dict:
         return {"configurable": {"thread_id": f"{app}:{session_id}"}}
 
-    def ask(self, app: str, session_id: str, question: str, spoken: bool = False) -> Reply:
+    def ask(self, app: str, session_id: str, question: str, spoken: bool = False,
+            save_memory: bool = True) -> Reply:
         if app not in APPS:
             raise ValueError(f"Unknown app {app!r}; expected one of {sorted(APPS)}")
         self._timings: dict[str, int] = {}
@@ -288,6 +289,10 @@ class AppAssistant:
         )
         docs: list[Document] = out["docs"]
         answer: str = out["answer"]
+        if save_memory:  # the server passes False and saves after replying
+            saving = time.monotonic()
+            self.save_turn(app, session_id, question, answer)
+            self._timings["remember"] = round((time.monotonic() - saving) * 1000)
         valid, invalid = check_citations(answer, len(docs))
         refusal = app_refusal(app)
         sources = [Source(i, d.metadata.get("title", ""), d.metadata.get("section", ""),

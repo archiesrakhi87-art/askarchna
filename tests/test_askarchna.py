@@ -128,10 +128,13 @@ def _voice_client(monkeypatch, transcript="What is AskArchna built with?"):
         return transcript
 
     class FakeBot:
-        def ask(self, app, session_id, message, spoken=False):
-            seen.update(app=app, session_id=session_id, message=message, spoken=spoken)
+        def ask(self, app, session_id, message, spoken=False, save_memory=True):
+            seen.update(app=app, session_id=session_id, message=message, spoken=spoken, save_memory=save_memory)
             src = Source(1, "Projects", "AskArchna", "portfolio/projects.md", "built with LangChain")
             return Reply(answer="LangChain and LangGraph [1].", standalone_question=message, sources=[src], cited=[1])
+
+        def save_turn(self, app, session_id, question, answer):
+            seen["saved"] = (app, session_id, question, answer)
 
     monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
     monkeypatch.setattr(stt, "transcribe", fake_transcribe)
@@ -324,3 +327,11 @@ def test_index_row_ids_are_unique_per_collection(monkeypatch, tmp_path):
         build_index(Settings())
     a, b = seen.values()
     assert len(seen) == 2 and not set(a) & set(b)
+
+
+def test_chat_saves_the_turn_after_replying_not_before(monkeypatch):
+    client, seen = _voice_client(monkeypatch)
+    r = client.post("/chat", json={"app": "portfolio", "session_id": "abcd1234", "message": "What is AskArchna?"})
+    assert r.status_code == 200
+    assert seen["save_memory"] is False  # the answer didn't wait for the memory write
+    assert seen["saved"] == ("portfolio", "abcd1234", "What is AskArchna?", "LangChain and LangGraph [1].")

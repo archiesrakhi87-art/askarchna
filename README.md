@@ -13,11 +13,14 @@ Ask "How much is the Plus plan?", "How do I book a plumber?" or "Who is a well r
 ```
 knowledge/<app>/*.md ─► heading-aware chunks ─► embeddings ─► vector store (Chroma or pgvector)
                                                                     │  filtered to one app
-question ─► LangGraph:  condense follow-up ─► retrieve ─► generate (cited [n]) ─► remember
+question ─► LangGraph:  condense follow-up ─► retrieve ─► generate (cited [n]) ─► reply, then remember
                ▲              │                  ▲                                │
                │   short-term memory:            │  long-term memory: past        │
                └── checkpointed chat (SQLite) ───┴─ exchanges in a vector store ◄─┘
 ```
+
+The long-term memory write runs as a background task after the reply is sent, so the visitor never waits for it;
+a follow-up still sees the turn at once through the checkpointed chat history.
 
 ## What it demonstrates
 
