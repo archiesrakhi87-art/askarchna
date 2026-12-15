@@ -14,6 +14,7 @@ Two kinds of memory:
 from __future__ import annotations
 
 import atexit
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 import re
@@ -184,14 +185,21 @@ class AppAssistant:
 
     def retrieve(self, state: ChatState) -> dict:
         query = state["standalone"]
-        docs = self.kb.similarity_search(query, k=self.settings.top_k, filter={"app": state["app"]})
         memories: list[str] = []
-        if self.settings.memory_k > 0:
+
+        def recall() -> list[Document]:
             try:
-                hits = self.memory.similarity_search(query, k=self.settings.memory_k,
+                return self.memory.similarity_search(query, k=self.settings.memory_k,
                                                      filter={"session": state["session_key"]})
             except Exception:  # noqa: BLE001 - empty collection on a new install
-                hits = []
+                return []
+
+        # Both searches go to the database at once, so a spoken question waits for one round trip, not two.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            recalled = pool.submit(recall) if self.settings.memory_k > 0 else None
+            docs = self.kb.similarity_search(query, k=self.settings.top_k, filter={"app": state["app"]})
+            hits = recalled.result() if recalled else []
+        if self.settings.memory_k > 0:
             in_window = {str(m.content) for m in self._recent(state)}
             # Skip exchanges still in the short-term window; they are already in the prompt.
             memories = [h.page_content for h in hits if h.metadata.get("question") not in in_window]
