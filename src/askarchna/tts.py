@@ -33,7 +33,7 @@ def enabled() -> bool:
 
 def speakable(answer: str) -> str:
     """Drop citation marks like [2] so they aren't read out, and tidy the spacing."""
-    text = re.sub(r"\s*\[\d+\]", "", answer or "")
+    text = re.sub(r"\s*\[\d+\]", "", answer or "").replace("*", "")
     return re.sub(r"\s+", " ", text).strip()
 
 
