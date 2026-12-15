@@ -300,3 +300,27 @@ def test_warm_health_check_builds_the_bot_once(monkeypatch):
     client, _ = _voice_client(monkeypatch)
     out = client.get("/health?warm=1").json()
     assert out["ok"] is True and "warm_ms" in out
+
+
+def test_index_row_ids_are_unique_per_collection(monkeypatch, tmp_path):
+    # pgvector keys rows by id across all collections, so two indexes must never share an id.
+    import askarchna.ingest as ingest
+
+    seen = {}
+
+    class Store:
+        def __init__(self, name):
+            self.name = name
+
+        def delete_collection(self):
+            pass
+
+        def add_documents(self, docs, ids):
+            seen[self.name] = ids
+
+    monkeypatch.setattr(ingest, "get_vector_store", lambda name, s: Store(name))
+    for emb in ("hashing", "hybrid"):
+        monkeypatch.setenv("EMBEDDINGS", emb)
+        build_index(Settings())
+    a, b = seen.values()
+    assert len(seen) == 2 and not set(a) & set(b)

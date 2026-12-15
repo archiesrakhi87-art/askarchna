@@ -60,14 +60,16 @@ def build_index(settings: Settings | None = None, apps: list[str] | None = None)
     except Exception:  # noqa: BLE001 - collection may not exist yet
         pass
     store = get_vector_store(settings.collection, settings)
-    ids = [c.metadata["chunk_id"] for c in chunks]
+    # pgvector keys rows by id across every collection and its upsert never moves a row to another
+    # collection, so a bare chunk id would land this index's rows in the one built first.
+    ids = [f"{settings.collection}:{c.metadata['chunk_id']}" for c in chunks]
     store.add_documents(chunks, ids=ids)
     return len(chunks)
 
 
 def knowledge_fingerprint(settings: Settings) -> str:
     """Changes whenever a knowledge page, the embedder or the chunking changes."""
-    h = hashlib.sha256(f"{settings.embeddings}:v2|{settings.embedding_model}|{settings.chunk_size}|"
+    h = hashlib.sha256(f"{settings.embeddings}:v3|{settings.embedding_model}|{settings.chunk_size}|"
                        f"{settings.chunk_overlap}".encode())
     for path in sorted(settings.knowledge_dir.glob("*/*.md")):
         h.update(str(path.relative_to(settings.knowledge_dir)).encode())
