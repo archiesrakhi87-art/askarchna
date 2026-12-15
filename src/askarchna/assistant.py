@@ -14,6 +14,7 @@ Two kinds of memory:
 from __future__ import annotations
 
 import atexit
+import time
 
 import re
 from dataclasses import dataclass, field
@@ -104,6 +105,7 @@ class Reply:
     invalid_citations: list[int] = field(default_factory=list)
     memories: list[str] = field(default_factory=list)
     abstained: bool = False
+    timings: dict[str, int] = field(default_factory=dict)  # milliseconds per step
 
     @property
     def cited_sources(self) -> list[Source]:
@@ -163,6 +165,7 @@ class AppAssistant:
         self.kb = get_vector_store(self.settings.collection, self.settings, self.embeddings)
         self.memory = get_vector_store(self.settings.memory_collection, self.settings, self.embeddings)
         self.checkpointer = make_checkpointer(self.settings)
+        self._timings: dict[str, int] = {}
         self.graph = self._build_graph().compile(checkpointer=self.checkpointer)
 
     # ---- graph nodes ------------------------------------------------------------------------------
@@ -218,16 +221,23 @@ class AppAssistant:
 
     def _build_graph(self) -> StateGraph:
         g = StateGraph(ChatState)
-        g.add_node("condense", self.condense)
-        g.add_node("retrieve", self.retrieve)
-        g.add_node("generate", self.generate)
-        g.add_node("remember", self.remember)
+        for name in ("condense", "retrieve", "generate", "remember"):
+            g.add_node(name, self._timed(name, getattr(self, name)))
         g.add_edge(START, "condense")
         g.add_edge("condense", "retrieve")
         g.add_edge("retrieve", "generate")
         g.add_edge("generate", "remember")
         g.add_edge("remember", END)
         return g
+
+    def _timed(self, name: str, node):
+        def run(state: ChatState) -> dict:
+            started = time.monotonic()
+            try:
+                return node(state)
+            finally:
+                self._timings[name] = round((time.monotonic() - started) * 1000)
+        return run
 
     # ---- public API ---------------------------------------------------------------------------
     @staticmethod
@@ -237,6 +247,8 @@ class AppAssistant:
     def ask(self, app: str, session_id: str, question: str) -> Reply:
         if app not in APPS:
             raise ValueError(f"Unknown app {app!r}; expected one of {sorted(APPS)}")
+        self._timings: dict[str, int] = {}
+        started = time.monotonic()
         out = self.graph.invoke(
             {"messages": [HumanMessage(content=question)], "app": app, "question": question,
              "session_key": f"{app}:{session_id}"},
@@ -250,7 +262,8 @@ class AppAssistant:
                           d.metadata.get("source", ""), d.page_content) for i, d in enumerate(docs, 1)]
         return Reply(answer=answer, standalone_question=out["standalone"], sources=sources, cited=valid,
                      invalid_citations=invalid, memories=out["memories"],
-                     abstained=answer.startswith(refusal[:30]))
+                     abstained=answer.startswith(refusal[:30]),
+                     timings={**self._timings, "total": round((time.monotonic() - started) * 1000)})
 
     def history(self, app: str, session_id: str) -> list[BaseMessage]:
         return self.graph.get_state(self._config(app, session_id)).values.get("messages", [])

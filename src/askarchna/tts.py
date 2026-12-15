@@ -1,7 +1,7 @@
 """Text-to-speech for the voicebot: Deepgram's Aura-2 voice reads the answer aloud.
 
-Only the bot's own answers are spoken, inside POST /voice, so there is no open endpoint that would
-let anyone spend the Deepgram credit on text of their choosing.
+Only the bot's own answers are spoken (POST /voice, or POST /chat with "speak": true), so there is no
+open endpoint that would let anyone spend the Deepgram credit on text of their choosing.
 
 Set DEEPGRAM_API_KEY to switch it on. Without the key (or if Deepgram fails), /voice returns no audio
 and the widget falls back to the browser's own voice, so the voicebot keeps talking either way.

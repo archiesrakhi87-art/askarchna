@@ -215,3 +215,31 @@ def test_health_voice_check_reports_each_stage(monkeypatch):
     assert seen["audio"] == SAMPLE and SAMPLE[:4] == b"\x1aE\xdf\xa3" and SAMPLE_TYPE == "audio/webm"
     assert body["tts_ok"] is True and body["tts_bytes"] == 6
     assert isinstance(body["stt_ms"], int) and isinstance(body["tts_ms"], int)
+
+
+def test_chat_speaks_its_own_answer_only_when_asked(monkeypatch):
+    """The call-style voicebot sends what the browser heard to /chat and asks for the answer read aloud."""
+    from askarchna import tts
+    client, seen = _voice_client(monkeypatch)
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
+    spoken = []
+    monkeypatch.setattr(tts, "synthesize", lambda text, timeout=10.0: spoken.append(text) or b"ID3mp3")
+    plain = client.post("/chat", json={"app": "portfolio", "session_id": "abcd1234", "message": "Hi"}).json()
+    assert plain["audio"] is None and spoken == []
+    r = client.post("/chat", json={"app": "portfolio", "session_id": "abcd1234", "message": "Hi", "speak": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["audio"] == "SUQzbXAz" and spoken == ["LangChain and LangGraph."]
+    assert seen["message"] == "Hi" and isinstance(r.json()["timings"]["speak"], int)
+
+
+def test_groq_gpt_oss_thinks_briefly_unless_told_otherwise(monkeypatch):
+    pytest.importorskip("langchain_groq")
+    from askarchna.config import Settings
+    from askarchna.llm import get_llm
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("LLM_REASONING_EFFORT", raising=False)
+    assert get_llm(Settings()).reasoning_effort == "low"
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "medium")
+    assert get_llm(Settings()).reasoning_effort == "medium"

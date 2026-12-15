@@ -37,6 +37,8 @@ class ChatIn(BaseModel):
     app: str
     session_id: str = Field(min_length=4, max_length=64)
     message: str = Field(min_length=1, max_length=1000)
+    # The voicebot sends what the browser heard and asks for the answer read aloud too.
+    speak: bool = False
 
 
 class SourceOut(BaseModel):
@@ -49,6 +51,10 @@ class ChatOut(BaseModel):
     answer: str
     sources: list[SourceOut]
     abstained: bool
+    # The answer read aloud by Deepgram (base64 MP3), only when asked for. None means "use the browser's own voice".
+    audio: str | None = None
+    audio_type: str | None = None
+    timings: dict[str, int] | None = None  # milliseconds per step, to see where the time goes
 
 
 # Small per-visitor limit so a public chat button can't use up the free LLM quota.
@@ -253,8 +259,27 @@ def _answer(app_key: str, session_id: str, message: str) -> ChatOut:
         log.exception("chat failed %s", stage)
         _bot.cache_clear()
         raise HTTPException(503, f"{_chat_reason(exc)} [{stage}]") from None
-    return ChatOut(answer=reply.answer, abstained=reply.abstained,
+    return ChatOut(answer=reply.answer, abstained=reply.abstained, timings=dict(reply.timings or {}),
                    sources=[SourceOut(number=s.number, section=s.section, file=s.file) for s in reply.cited_sources])
+
+
+def _spoken(reply: ChatOut) -> ChatOut:
+    """Add Deepgram's reading of the bot's own answer. On any failure the browser voice takes over."""
+    import base64
+
+    from . import tts
+
+    if not tts.enabled():
+        return reply
+    started = time.monotonic()
+    try:
+        mp3 = tts.synthesize(tts.speakable(reply.answer))
+    except Exception as exc:  # the answer itself is unaffected
+        log.warning("text-to-speech failed, browser voice will be used: %s", _clean(exc))
+        return reply
+    reply.audio, reply.audio_type = base64.b64encode(mp3).decode(), "audio/mpeg"
+    reply.timings = {**(reply.timings or {}), "speak": round((time.monotonic() - started) * 1000)}
+    return reply
 
 
 @app.post("/chat", response_model=ChatOut)
@@ -263,14 +288,12 @@ def chat(body: ChatIn, request: Request) -> ChatOut:
         raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
     if body.app not in APPS:
         raise HTTPException(400, f"app must be one of {sorted(APPS)}")
-    return _answer(body.app, body.session_id, body.message)
+    reply = _answer(body.app, body.session_id, body.message)
+    return _spoken(reply) if body.speak else reply
 
 
 class VoiceOut(ChatOut):
     transcript: str
-    # The answer read aloud by Deepgram (base64 MP3). None means "use the browser's own voice".
-    audio: str | None = None
-    audio_type: str | None = None
 
 
 # Vercel caps a request body at 4.5 MB; a 30 second voice note is about 0.2 MB.
@@ -288,9 +311,7 @@ async def voice(request: Request,
     session, so voice and typed questions share one memory. Deepgram reads the answer aloud when
     DEEPGRAM_API_KEY is set; otherwise (or if it fails) the browser speaks it with its own voice.
     """
-    import base64
-
-    from . import stt, tts
+    from . import stt
 
     if not _allow(_client(request)):
         raise HTTPException(429, "Too many questions in a short time. Please try again in a few minutes.")
@@ -315,30 +336,36 @@ async def voice(request: Request,
     log.info("voice: heard %d characters after %d ms", len(transcript), (time.monotonic() - started) * 1000)
     if not transcript:
         raise HTTPException(422, "I couldn't hear a question in that recording. Please try again.")
+    listen_ms = round((time.monotonic() - started) * 1000)
     reply = await run_in_threadpool(_answer, app_key, session_id, transcript)
     log.info("voice: answered after %d ms", (time.monotonic() - started) * 1000)
-    audio = None
-    if tts.enabled():
-        try:
-            mp3 = await run_in_threadpool(tts.synthesize, tts.speakable(reply.answer))
-            audio = base64.b64encode(mp3).decode()
-        except Exception as exc:  # the browser voice takes over; the answer itself is unaffected
-            log.warning("text-to-speech failed, browser voice will be used: %s", _clean(exc))
-    log.info("voice: done after %d ms (spoken audio: %s)", (time.monotonic() - started) * 1000, bool(audio))
-    return VoiceOut(transcript=transcript, audio=audio, audio_type="audio/mpeg" if audio else None,
-                    **reply.model_dump())
+    reply = await run_in_threadpool(_spoken, reply)
+    reply.timings = {"listen": listen_ms, **(reply.timings or {})}
+    log.info("voice: done after %d ms (timings %s)", (time.monotonic() - started) * 1000, reply.timings)
+    return VoiceOut(transcript=transcript, **reply.model_dump())
 
 _VOICE_TEST_PAGE = """<!doctype html><meta charset="utf-8"><title>AskArchna voice test</title>
 <body style="font:15px system-ui;margin:24px">
 <p>Sends a built-in spoken question to <code>POST /voice</code> from this same site and shows what comes back.</p>
-<button id="go">Run voice test</button><pre id="out"></pre>
+<button id="go">Run voice test</button> <button id="text">Run text-and-speak test</button><pre id="out"></pre>
 <script>
+document.getElementById("text").onclick = async function () {
+  var out = document.getElementById("out"), t0 = performance.now();
+  out.textContent = "Sending...";
+  try {
+    var r = await fetch("/chat", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({app: "portfolio", session_id: "voicetest" + Date.now(), message: "What is AskArchna built with?", speak: true})});
+    var body = await r.json();
+    if (body.audio) body.audio = body.audio.length + " base64 characters";
+    out.textContent = "HTTP " + r.status + " after " + Math.round(performance.now() - t0) + " ms\\n" + JSON.stringify(body, null, 2);
+  } catch (e) { out.textContent = "Failed after " + Math.round(performance.now() - t0) + " ms: " + e; }
+};
 document.getElementById("go").onclick = async function () {
   var out = document.getElementById("out"), t0 = performance.now();
   out.textContent = "Sending...";
   try {
     var audio = await (await fetch("/voice-sample")).blob();
-    var r = await fetch("/voice?app=portfolio&session_id=voicetest1&lang=en",
+    var r = await fetch("/voice?app=portfolio&session_id=voicetest" + Date.now() + "&lang=en",
       {method: "POST", headers: {"Content-Type": "audio/webm"}, body: audio});
     var body = await r.json();
     if (body.audio) body.audio = body.audio.length + " base64 characters";

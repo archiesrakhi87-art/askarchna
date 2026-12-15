@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from .config import Settings
@@ -26,7 +28,9 @@ def get_llm(settings: Settings | None = None, temperature: float = 0.1) -> BaseC
     if provider == "groq":
         from langchain_groq import ChatGroq
 
-        return ChatGroq(model=model, temperature=temperature)
+        # gpt-oss models think before answering; "low" keeps a short RAG answer quick (voice needs that).
+        effort = os.environ.get("LLM_REASONING_EFFORT", "").strip() or ("low" if "gpt-oss" in model else "")
+        return ChatGroq(model=model, temperature=temperature, **({"reasoning_effort": effort} if effort else {}))
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
