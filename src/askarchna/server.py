@@ -56,6 +56,7 @@ class ChatOut(BaseModel):
     audio_url: str | None = None
     audio_type: str | None = None
     timings: dict[str, int] | None = None  # milliseconds per step, to see where the time goes
+    retrieved: list[str] | None = None  # pages the search found, cited or not, to check retrieval live
 
 
 # Small per-visitor limit so a public chat button can't use up the free LLM quota.
@@ -271,7 +272,8 @@ def _answer(app_key: str, session_id: str, message: str, spoken: bool = False) -
         _bot.cache_clear()
         raise HTTPException(503, f"{_chat_reason(exc)} [{stage}]") from None
     return ChatOut(answer=reply.answer, abstained=reply.abstained, timings=dict(reply.timings or {}),
-                   sources=[SourceOut(number=s.number, section=s.section, file=s.file) for s in reply.cited_sources])
+                   sources=[SourceOut(number=s.number, section=s.section, file=s.file) for s in reply.cited_sources],
+                   retrieved=[f"{s.file} > {s.section}" for s in reply.sources])
 
 
 def _spoken(reply: ChatOut) -> ChatOut:
