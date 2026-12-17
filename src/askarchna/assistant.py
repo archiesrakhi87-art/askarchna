@@ -168,6 +168,9 @@ class Reply:
         return [self.sources[n - 1] for n in self.cited]
 
 
+INTRO = "\x00intro"  # key for an app's opening paragraph; never matches a question
+
+
 def named_sections(settings: Settings) -> dict[str, dict[str, list[Document]]]:
     """Per app, the sections whose heading starts with a name, like "HireAI: AI hiring ...", keyed by
     the lower-cased name. A question that names one of them always gets that section, because a
@@ -178,6 +181,10 @@ def named_sections(settings: Settings) -> dict[str, dict[str, list[Document]]]:
     except FileNotFoundError:
         return named
     for c in chunks:
+        # The opening paragraph of about.md / overview.md says who or what this is, in a few lines that
+        # basic questions ("what roles is she looking for?") need but longer sections tend to outrank.
+        if " › " not in c.metadata["section"] and c.metadata["source"].split("/")[-1] in ("about.md", "overview.md"):
+            named.setdefault(c.metadata["app"], {}).setdefault(INTRO, []).append(c)
         heading = c.metadata["section"].split(" › ")[-1]
         if ":" in heading:
             name = heading.split(":", 1)[0].strip().lower()
@@ -187,15 +194,17 @@ def named_sections(settings: Settings) -> dict[str, dict[str, list[Document]]]:
 
 def pin_named(query: str, docs: list[Document], named: dict[str, list[Document]], k: int,
               most: int = 2) -> list[Document]:
-    """Put the sections the question names first (at most `most` names), then the search results."""
+    """Put the sections the question names first (at most `most` names), then the search results, and make
+    sure the app's opening paragraph is among them."""
     q = query.lower()
-    hits = [name for name in named if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", q)][:most]
-    if not hits:
-        return docs
+    hits = [name for name in named if name != INTRO and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", q)][:most]
     pinned = [named[name][0] for name in hits]
     seen = {d.page_content for d in pinned}
-    rest = [d for d in docs if d.page_content not in seen]
-    return (pinned + rest)[:max(k, len(pinned))]
+    out = (pinned + [d for d in docs if d.page_content not in seen])[:max(k, len(pinned))]
+    intro = named.get(INTRO, [])[:1]
+    if intro and all(d.page_content != intro[0].page_content for d in out):
+        out.append(intro[0])  # one extra source, after the matches
+    return out
 
 
 def format_sources(docs: list[Document]) -> str:

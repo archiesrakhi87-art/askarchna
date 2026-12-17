@@ -344,8 +344,9 @@ def test_a_named_project_is_always_in_the_sources(settings):
              "app": "portfolio", "session_key": "portfolio:x", "messages": []}
     docs = bot.retrieve(state)["docs"]
     assert "HireAI" in docs[0].metadata["section"]
-    assert len(docs) == settings.top_k
+    assert len(docs) <= settings.top_k + 1
     assert "Lovable" in docs[0].page_content
+    assert any(d.metadata["section"] == "About Archna Kumari" for d in docs)  # the intro rides along
 
 
 def test_condense_keeps_the_users_words():

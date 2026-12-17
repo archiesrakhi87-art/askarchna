@@ -34,7 +34,7 @@ def main() -> None:
     misses = []
     for row in rows:
         docs = store.similarity_search(row["q"], k=args.k, filter={"app": row["app"]})
-        docs = pin_named(row["q"], docs, named.get(row["app"], {}), args.k)
+        docs = pin_named(row["q"], docs, named.get(row["app"], {}), args.k)[:args.k]  # score the top k only
         files = [d.metadata["source"] for d in docs]
         if files and files[0] == row["source"]:
             hit1 += 1
