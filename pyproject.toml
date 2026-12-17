@@ -23,6 +23,7 @@ dependencies = [
     "fastapi>=0.110",
     "numpy>=1.26",
     "wordllama>=0.4",  # small meaning-aware embeddings bundled in the package: no key, no download
+    "tokenizers<1.0",  # tokenizers 1.0 removed enable_padding, which wordllama 0.4 calls
     "python-dotenv>=1.0",
 ]
 
