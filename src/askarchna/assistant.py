@@ -96,6 +96,35 @@ def plain_punctuation(answer: str) -> str:
     return re.sub(r"\s*\u2013\s*", " to ", answer) if re.search(r"\d\s*\u2013\s*\d", answer) else answer.replace("\u2013", "-")
 
 
+# Filler some models add once the answer is done, then repeat in a loop ("We have completed the conversation.").
+_META = re.compile(r"^\W*(?:(?:we|i)(?:\s+have|'ve)?\s+(?:completed|finished|ended|concluded)|this\s+(?:concludes|ends|completes)"
+                   r"|(?:the\s+)?end\s+of)\s+(?:the\s+|this\s+|our\s+)?(?:conversation|chat|discussion)\b", re.I)
+_SENTENCE = re.compile(r".+?(?:[.!?]+(?=\s|[A-Z\"'(]|$)|$)", re.S)
+MAX_WORDS = {"text": 150, "spoken": 80}
+
+
+def clean_answer(answer: str, max_words: int = MAX_WORDS["text"]) -> str:
+    """Stop a runaway answer: drop sentences the model already said, drop "conversation is over" filler,
+    and cut at a sentence end once the answer passes max_words. A normal answer comes through unchanged."""
+    kept, seen, words = [], set(), 0
+    for m in _SENTENCE.finditer(answer):
+        piece = m.group(0)
+        key = re.sub(r"\W+", " ", _CITATION.sub("", piece)).strip().lower()
+        if not key:
+            kept.append(piece)
+            continue
+        if key in seen or _META.match(piece.strip()):
+            continue
+        n = len(piece.split())
+        if kept and words + n > max_words:
+            break
+        seen.add(key)
+        kept.append(piece)
+        words += n
+    out = "".join(kept).strip()
+    return out or answer.strip()[:600]
+
+
 def normalize_citations(answer: str) -> str:
     answer = _ALT_CITATION.sub(r"[\1]", answer)
     return _LIST_CITATION.sub(lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")), answer)
@@ -229,7 +258,9 @@ class AppAssistant:
     # ---- graph nodes ------------------------------------------------------------------------------
     def _recent(self, state: ChatState) -> list[BaseMessage]:
         earlier = state.get("messages", [])[:-1]          # everything before the new question
-        return earlier[-2 * self.settings.history_turns:] if self.settings.history_turns > 0 else []
+        recent = earlier[-2 * self.settings.history_turns:] if self.settings.history_turns > 0 else []
+        # An answer saved before clean_answer existed may hold a loop; a loop in the prompt invites another.
+        return [AIMessage(content=clean_answer(str(m.content))) if isinstance(m, AIMessage) else m for m in recent]
 
     def condense(self, state: ChatState) -> dict:
         recent = self._recent(state)
@@ -273,7 +304,8 @@ class AppAssistant:
             "memories": "\n".join(f"- {m}" for m in state["memories"]) or "(none)",
             "history": self._recent(state), "question": state["question"],
         }).strip()
-        answer = plain_punctuation(normalize_citations(answer))
+        answer = clean_answer(plain_punctuation(normalize_citations(answer)),
+                              MAX_WORDS["spoken" if state.get("spoken") else "text"])
         return {"answer": answer, "messages": [AIMessage(content=answer)]}
 
     def save_turn(self, app: str, session_id: str, question: str, answer: str) -> None:

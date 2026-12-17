@@ -352,3 +352,39 @@ def test_condense_keeps_the_users_words():
     from askarchna.assistant import CONDENSE_PROMPT
     text = CONDENSE_PROMPT.messages[0].prompt.template
     assert "keep the user's own words" in text
+
+
+def test_runaway_answer_is_cut_and_not_saved_to_history(settings):
+    loop = ("She is open to remote work and to roles in Chennai [1]."
+            + "We have completed the conversation." * 60)
+    llm = GenericFakeChatModel(messages=iter([AIMessage(content=loop),
+                                              AIMessage(content="She knows n8n [1].")]))
+    bot = AppAssistant(settings, llm=llm)
+    reply = bot.ask("portfolio", "loop1", "Where would she work?")
+    assert reply.answer == "She is open to remote work and to roles in Chennai [1]."
+    assert "completed the conversation" not in str(bot.history("portfolio", "loop1")[-1].content)
+
+
+def test_clean_answer_keeps_normal_answers_and_caps_length():
+    from askarchna.assistant import clean_answer
+    ok = "She built HireAI with Lovable [1]. She uses Node.js, and U.S. hours are fine [2]."
+    assert clean_answer(ok) == ok
+    assert clean_answer("Yes [1]. Yes [1].") == "Yes [1]."
+    long = " ".join(f"Sentence number {i} has five words." for i in range(60))
+    assert len(clean_answer(long, 40).split()) <= 40
+    assert clean_answer(long, 40).endswith(".")
+
+
+def test_old_looping_answers_are_cleaned_before_reuse(settings):
+    from langchain_core.messages import HumanMessage
+    bot = AppAssistant(settings, llm=EchoSourcesLLM())
+    msgs = [HumanMessage(content="q"), AIMessage(content="Fine [1]." + "We have completed the conversation." * 9),
+            HumanMessage(content="next")]
+    assert [m.content for m in bot._recent({"messages": msgs})] == ["q", "Fine [1]."]
+
+
+def test_groq_replies_have_a_token_cap(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    from askarchna.llm import get_llm
+    llm = get_llm(Settings(llm_provider="groq"))
+    assert llm.max_tokens and llm.max_tokens <= 2000

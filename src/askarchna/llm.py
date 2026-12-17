@@ -17,6 +17,11 @@ DEFAULT_MODELS = {
 }
 
 
+# A hard stop on how much one reply may generate, thinking included. A normal answer uses a few hundred
+# tokens; the cap only matters when a model starts repeating itself, so the reply can't run on for ages.
+MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "1000"))
+
+
 def get_llm(settings: Settings | None = None, temperature: float = 0.1) -> BaseChatModel:
     settings = settings or Settings()
     provider = settings.llm_provider
@@ -30,15 +35,15 @@ def get_llm(settings: Settings | None = None, temperature: float = 0.1) -> BaseC
 
         # gpt-oss models think before answering; "low" keeps a short RAG answer quick (voice needs that).
         effort = os.environ.get("LLM_REASONING_EFFORT", "").strip() or ("low" if "gpt-oss" in model else "")
-        return ChatGroq(model=model, temperature=temperature, **({"reasoning_effort": effort} if effort else {}))
+        return ChatGroq(model=model, temperature=temperature, max_tokens=MAX_TOKENS, **({"reasoning_effort": effort} if effort else {}))
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(model=model, temperature=temperature)
+        return ChatOpenAI(model=model, temperature=temperature, max_tokens=MAX_TOKENS)
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model=model, temperature=temperature)
+        return ChatAnthropic(model=model, temperature=temperature, max_tokens=MAX_TOKENS)
     if provider == "ollama":
         from langchain_ollama import ChatOllama
 
