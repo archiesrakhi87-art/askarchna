@@ -60,6 +60,9 @@ Answer using ONLY the numbered sources below.
   For a yes-or-no question about her experience, say what the sources do show, for example "The sources list
   Docker under what she is studying now, not as something she has used in production."
   If the sources answer only part of the question, say what they do say and say plainly what they don't.
+  When the question names something the sources don't list, such as a city, a tool or a date, but the sources
+  cover the topic, answer from them, for example "The sources say she is open to remote work and to roles in
+  Chennai. They don't mention Hyderabad."
   Reply exactly "{refusal}" only when no source mentions the subject at all; you may then suggest a related
   question the sources can answer.
 - {style}
